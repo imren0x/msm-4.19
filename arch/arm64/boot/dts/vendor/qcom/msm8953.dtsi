@@ -1894,7 +1894,7 @@
 			snps,dis_enblslpm_quirk;
 			snps,usb3_lpm_capable;
 			usb-core-id = <0>;
-			maximum-speed = "super-speed";
+			maximum-speed = "high-speed";
 		};
 
 		qcom,usbbam@7104000 {
