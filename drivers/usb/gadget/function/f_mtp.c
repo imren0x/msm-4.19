@@ -62,6 +62,9 @@
 #define MAX_INST_NAME_LEN          40
 #define MTP_MAX_FILE_SIZE          0xFFFFFFFFL
 
+/* how long mtp_open() waits for a previous user to close /dev/mtp_usb */
+#define MTP_OPEN_WAIT_MS           1000
+
 /* String IDs */
 #define INTERFACE_STRING_INDEX	0
 
@@ -117,6 +120,10 @@ struct mtp_dev {
 
 	/* synchronize access to our device file */
 	atomic_t open_excl;
+	wait_queue_head_t open_wq;
+	/* who currently has the device file open, for diagnostics */
+	pid_t open_pid;
+	char open_comm[TASK_COMM_LEN];
 	/* to enforce only one ioctl at a time */
 	atomic_t ioctl_excl;
 
@@ -1255,6 +1262,8 @@ static long compat_mtp_ioctl(struct file *fp, unsigned int code,
 		if (copy_from_user(&cevent, (void __user *)value,
 			sizeof(cevent))) {
 			ret = -EFAULT;
+			/* don't leak ioctl_excl: every later ioctl would be EBUSY */
+			mtp_unlock(&dev->ioctl_excl);
 			goto fail;
 		}
 		event.length = cevent.length;
@@ -1271,9 +1280,29 @@ static int mtp_open(struct inode *ip, struct file *fp)
 {
 	printk(KERN_INFO "mtp_open\n");
 	if (mtp_lock(&_mtp_dev->open_excl)) {
-		pr_err("%s mtp_release not called returning EBUSY\n", __func__);
-		return -EBUSY;
+		long left;
+
+		/*
+		 * The previous user (e.g. the MtpServer of the last USB function
+		 * switch) may still be closing its fd. Give it a moment instead
+		 * of failing at once, or MTP never comes up on the host.
+		 */
+		left = wait_event_interruptible_timeout(_mtp_dev->open_wq,
+				!atomic_read(&_mtp_dev->open_excl),
+				msecs_to_jiffies(MTP_OPEN_WAIT_MS));
+		if (left < 0)
+			return left;
+
+		if (mtp_lock(&_mtp_dev->open_excl)) {
+			pr_err("%s mtp_release not called returning EBUSY (held by %s[%d])\n",
+				__func__, _mtp_dev->open_comm,
+				_mtp_dev->open_pid);
+			return -EBUSY;
+		}
 	}
+
+	_mtp_dev->open_pid = task_pid_nr(current);
+	get_task_comm(_mtp_dev->open_comm, current);
 
 	/* clear any error condition */
 	if (_mtp_dev->state != STATE_OFFLINE)
@@ -1287,7 +1316,9 @@ static int mtp_release(struct inode *ip, struct file *fp)
 {
 	printk(KERN_INFO "mtp_release\n");
 
+	_mtp_dev->open_pid = 0;
 	mtp_unlock(&_mtp_dev->open_excl);
+	wake_up(&_mtp_dev->open_wq);
 	return 0;
 }
 
@@ -1709,6 +1740,7 @@ static int __mtp_setup(struct mtp_instance *fi_mtp)
 	init_waitqueue_head(&dev->read_wq);
 	init_waitqueue_head(&dev->write_wq);
 	init_waitqueue_head(&dev->intr_wq);
+	init_waitqueue_head(&dev->open_wq);
 	atomic_set(&dev->open_excl, 0);
 	atomic_set(&dev->ioctl_excl, 0);
 	INIT_LIST_HEAD(&dev->tx_idle);
