@@ -840,8 +840,9 @@ static int32_t sp_make_afe_callback(uint32_t opcode, uint32_t *payload,
 		atomic_set(&this_afe.state, -1);
 	}
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
-	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_TIFFANY) {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY) || IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
+	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_TIFFANY ||
+	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_SAKURA) {
         if (param_hdr.param_id == AFE_PARAM_ID_DSM_CFG  ||
             param_hdr.param_id == AFE_PARAM_ID_DSM_INFO ||
             param_hdr.param_id == AFE_PARAM_ID_CALIB) {
@@ -2354,7 +2355,7 @@ static int afe_send_cps_config(int src_port)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY) || IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
 int afe_dsm_setget_params(uint8_t *payload, int size, int dir, uint32_t dst_port, uint32_t mod_id, uint32_t param_id)
 {
 	struct afe_dsm_set_command *set = NULL;
@@ -2362,8 +2363,9 @@ int afe_dsm_setget_params(uint8_t *payload, int size, int dir, uint32_t dst_port
 	uint32_t *config = NULL;
 	int index = 0, ret = -EINVAL;
 
-	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY) {
-        pr_debug("%s: skip dsm for non-Tiffany devices\n", __func__);
+	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY &&
+	    xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_SAKURA) {
+        pr_debug("%s: skip dsm for non-Tiffany/Sakura devices\n", __func__);
         return 0;
     }
 
@@ -2465,7 +2467,8 @@ int afe_dsm_ramp_dn_cfg(uint8_t *payload, int delay_in_ms)
 {
 	uint32_t *params = (uint32_t *)payload;
 
-	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY)
+	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY &&
+	    xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_SAKURA)
         return 0;
 
 	*(params)		= 0;
@@ -2502,7 +2505,8 @@ int afe_dsm_pre_calib(uint8_t *payload)
 {
 	uint32_t *params = (uint32_t *)payload;
 
-	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY)
+	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY &&
+	    xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_SAKURA)
         return 0;
 
 	*(params)		= 0;
@@ -2518,7 +2522,8 @@ int afe_dsm_post_calib(uint8_t *payload)
 {
 	uint32_t *params = (uint32_t *)payload;
 
-	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY)
+	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY &&
+	    xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_SAKURA)
         return 0;
 
 	*(params)		= 0;
@@ -2539,7 +2544,8 @@ int afe_dsm_get_average_calib(uint8_t *payload)
 	uint64_t sum_rdc[2] = {0, 0};
 	int i, rc = 0;
 
-	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY)
+	if (xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_TIFFANY &&
+	    xiaomi_msm8953_mach_get() != XIAOMI_MSM8953_MACH_SAKURA)
         return 0;
 
 	for (i = 0; i < 4; i++) {
