@@ -8192,14 +8192,15 @@ static int smbchg_probe(struct platform_device *pdev)
 		goto votables_cleanup;
 	}
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO) || IS_ENABLED(CONFIG_MACH_XIAOMI_YSL)
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO) || IS_ENABLED(CONFIG_MACH_XIAOMI_YSL) || IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
 	/*
-	 * mido and ysl ship with HVDCP disabled (the 4.9 kernel does the same).
+	 * mido, ysl, and sakura/daisy ship with HVDCP disabled (the 4.9 kernel does the same).
 	 * With it enabled, the PMIC forces QC chargers to 9V and the input drops
 	 * out and comes back every few seconds. Charge them as 5V DCPs.
 	 */
 	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO ||
-	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_YSL)
+	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_YSL ||
+	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_SAKURA)
 		chip->hvdcp_not_supported = true;
 #endif
 
