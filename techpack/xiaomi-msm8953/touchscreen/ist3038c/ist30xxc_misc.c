@@ -133,7 +133,7 @@ int print_touch_node(struct ist30xx_data *data, u8 flag,
 	int i, j;
 	int count = 0;
 	int val = 0;
-	const int msg_len = 128;
+	enum { msg_len = 128 };
 	char msg[msg_len];
 	TSP_INFO *tsp = &data->tsp_info;
 
@@ -403,7 +403,7 @@ int print_cp_node(struct ist30xx_data *data, u8 flag, struct TSP_NODE_BUF *node,
 	int i, j;
 	int count = 0;
 	u32 val = 0;
-	const int msg_len = 128;
+	enum { msg_len = 128 };
 	char msg[msg_len];
 	TSP_INFO *tsp = &data->tsp_info;
 
@@ -593,7 +593,7 @@ ssize_t ist30xx_frame_rawbase(struct device *dev, struct device_attribute *attr,
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 	u8 flag = NODE_FLAG_RAW | NODE_FLAG_BASE;
 	u32 *tmp_rawbuf = ist30xx_frame_rawbuf;
-	const int msg_len = 128;
+	enum { msg_len = 128 };
 	char msg[msg_len];
 	char header[128];
 	char *buf8;
@@ -1269,7 +1269,7 @@ ssize_t ist30xx_direct_show(struct device *dev, struct device_attribute *attr,
 	int len;
 	u32 addr;
 	u32 *buf32;
-	const int msg_len = 256;
+	enum { msg_len = 256 };
 	char msg[msg_len];
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 	DIRECT_INFO *direct = (DIRECT_INFO *)&ist30xx_direct;

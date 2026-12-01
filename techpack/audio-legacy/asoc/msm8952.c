@@ -381,7 +381,9 @@ int is_ext_spk_gpio_support(struct platform_device *pdev,
 			struct msm_asoc_mach_data *pdata)
 {
 	const char *spk_ext_pa = "qcom,msm-spk-ext-pa";
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
 	int mach = xiaomi_msm8953_mach_get();
+#endif
 
 	pr_debug("%s:Enter\n", __func__);
 
