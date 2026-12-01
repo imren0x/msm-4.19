@@ -541,6 +541,7 @@ dtb-$(CONFIG_MACH_XIAOMI_ROSY) += rosy-titanium.dtb
 dtb-$(CONFIG_MACH_XIAOMI_VINCE) += vince-titanium.dtb
 dtb-$(CONFIG_MACH_XIAOMI_YSL) += ysl-titanium.dtb
 dtb-$(CONFIG_MACH_XIAOMI_MIDO) += mido-titanium.dtb
+dtb-$(CONFIG_MACH_XIAOMI_SAKURA) += daisy-titanium.dtb
 else
 dtb-$(CONFIG_ARCH_MSM8953) += msm8953-cdp.dtb \
 	msm8953-mtp.dtb \
