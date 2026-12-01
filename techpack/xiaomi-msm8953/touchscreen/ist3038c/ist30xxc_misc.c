@@ -14,8 +14,10 @@
  *
  */
 
+#include <linux/kernel.h>
 #include <linux/i2c.h>
 #include <linux/delay.h>
+#include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/firmware.h>
 #include <linux/stat.h>
@@ -609,8 +611,13 @@ ssize_t ist30xx_frame_rawbase(struct device *dev, struct device_attribute *attr,
 		snprintf(data->rec_file_name, 128, "/sdcard/%s", IST30XX_REC_FILENAME);
 
 	fp = filp_open(data->rec_file_name, O_WRONLY, 0);
-	if (IS_ERR(fp))
+	if (IS_ERR(fp)) {
 		ret = PTR_ERR(fp);
+		fp = NULL;
+	} else {
+		filp_close(fp, NULL);
+		fp = NULL;
+	}
 
 	fp = filp_open(data->rec_file_name, O_CREAT|O_WRONLY|O_APPEND, 0);
 	if (IS_ERR(fp)) {
@@ -628,7 +635,6 @@ ssize_t ist30xx_frame_rawbase(struct device *dev, struct device_attribute *attr,
 				tkey->ch_num[4].tx, tkey->ch_num[4].rx);
 
 		fp->f_op->write(fp, header, count, &fp->f_pos);
-		fput(fp);
 	}
 
 	mutex_lock(&data->lock);
@@ -641,6 +647,11 @@ ssize_t ist30xx_frame_rawbase(struct device *dev, struct device_attribute *attr,
 	mutex_unlock(&data->lock);
 
 	buf8 = kzalloc(IST30XX_MAX_NODE_NUM * 20, GFP_KERNEL);
+	if (!buf8) {
+		ret = -ENOMEM;
+		goto err_read_node;
+	}
+
 	count = 0;
 	for (i = 0; i < IST30XX_MAX_NODE_NUM; i++) {
 		count += snprintf(msg, msg_len, "%08x ", *tmp_rawbuf);
@@ -657,8 +668,6 @@ ssize_t ist30xx_frame_rawbase(struct device *dev, struct device_attribute *attr,
 	strncat(buf8, msg, msg_len);
 
 	fp->f_op->write(fp, buf8, count, &fp->f_pos);
-	fput(fp);
-
 	kfree(buf8);
 
 err_read_node:
@@ -1195,6 +1204,7 @@ ssize_t ist30xx_read_ic_inform(struct device *dev,
 #define DIRECT_CMD_WRITE        ('w')
 #define DIRECT_CMD_READ         ('r')
 #define DIRECT_BUF_COUNT        (4)
+#define DIRECT_MAX_READ_LEN     ((PAGE_SIZE - 1) / 12)
 
 #pragma pack(1)
 typedef struct {
@@ -1216,44 +1226,56 @@ static TUNES_INFO ist30xx_tunes;
 static DIRECT_INFO ist30xx_direct;
 static bool tunes_cmd_done;
 static bool ist30xx_reg_mode;
+static DEFINE_MUTEX(ist30xx_tunes_lock);
+static DEFINE_MUTEX(ist30xx_direct_lock);
 
 /* sysfs: /sys/class/touch/sys/direct */
 ssize_t ist30xx_direct_store(struct device *dev, struct device_attribute *attr,
 		const char *buf, size_t size)
 {
 	int ret = -EPERM;
+	char cmd;
+	u32 addr, val, read_size;
 	struct ist30xx_data *data = dev_get_drvdata(dev);
-	DIRECT_INFO *direct = (DIRECT_INFO *)&ist30xx_direct;
 
-	sscanf(buf, "%c %x %x %d", &direct->cmd, &direct->addr, &direct->val,
-			&direct->size);
+	if (sscanf(buf, "%c %x %x %u", &cmd, &addr, &val, &read_size) != 4)
+		return -EINVAL;
 
-	if (direct->size == 0)
-		direct->size = DIRECT_BUF_COUNT;
+	if (read_size == 0)
+		read_size = DIRECT_BUF_COUNT;
 
 	tsp_debug("Direct cmd: %c, addr: %x, val: %x\n",
-			direct->cmd, direct->addr, direct->val);
+			cmd, addr, val);
 
-	if (unlikely((direct->cmd != DIRECT_CMD_WRITE) &&
-			(direct->cmd != DIRECT_CMD_READ))) {
+	if (unlikely(cmd != DIRECT_CMD_WRITE && cmd != DIRECT_CMD_READ)) {
 		tsp_warn("Direct cmd is not correct!\n");
-		return size;
+		return -EINVAL;
 	}
+
+	if (read_size > IST30XX_MAX_NODE_NUM ||
+	    (cmd == DIRECT_CMD_READ && val > DIRECT_MAX_READ_LEN))
+		return -EINVAL;
+
+	mutex_lock(&ist30xx_direct_lock);
+	ist30xx_direct.cmd = cmd;
+	ist30xx_direct.addr = addr;
+	ist30xx_direct.val = val;
+	ist30xx_direct.size = read_size;
+	mutex_unlock(&ist30xx_direct_lock);
 
 	if (ist30xx_intr_wait(data, 30) < 0)
 		return size;
 
 	data->status.event_mode = false;
-	if (direct->cmd == DIRECT_CMD_WRITE) {
+	if (cmd == DIRECT_CMD_WRITE) {
 		ist30xx_cmd_hold(data, IST30XX_ENABLE);
-		ist30xx_write_cmd(data, DIRECT_ADDR(direct->addr), direct->val);
-		ist30xx_read_reg(data->client, DIRECT_ADDR(direct->addr), &direct->val);
+		ist30xx_write_cmd(data, DIRECT_ADDR(addr), val);
+		ist30xx_read_reg(data->client, DIRECT_ADDR(addr), &val);
 		ret = ist30xx_cmd_hold(data, IST30XX_DISABLE);
 		if (ret)
 			tsp_debug("Direct write fail\n");
 		else
-			tsp_debug("Direct write addr: %x, val: %x\n", direct->addr,
-					direct->val);
+			tsp_debug("Direct write addr: %x, val: %x\n", addr, val);
 
 	}
 	data->status.event_mode = true;
@@ -1264,22 +1286,32 @@ ssize_t ist30xx_direct_store(struct device *dev, struct device_attribute *attr,
 ssize_t ist30xx_direct_show(struct device *dev, struct device_attribute *attr,
 		char *buf)
 {
-	int i, count = 0;
+	u32 i;
+	int count = 0;
 	int ret = 0;
-	int len;
-	u32 addr;
+	u32 len, max_len, addr, val;
 	u32 *buf32;
-	enum { msg_len = 256 };
-	char msg[msg_len];
 	struct ist30xx_data *data = dev_get_drvdata(dev);
-	DIRECT_INFO *direct = (DIRECT_INFO *)&ist30xx_direct;
-	int max_len = direct->size;
+	char direct_cmd;
 
-	if (unlikely(direct->cmd != DIRECT_CMD_READ))
+	mutex_lock(&ist30xx_direct_lock);
+	direct_cmd = ist30xx_direct.cmd;
+	addr = ist30xx_direct.addr;
+	val = ist30xx_direct.val;
+	max_len = ist30xx_direct.size;
+	mutex_unlock(&ist30xx_direct_lock);
+
+	if (unlikely(direct_cmd != DIRECT_CMD_READ))
 		return sprintf(buf, "ex) echo r addr len size(display) > direct\n");
 
-	len = direct->val;
-	addr = DIRECT_ADDR(direct->addr);
+	len = val;
+	addr = DIRECT_ADDR(addr);
+	if (!len)
+		return 0;
+
+	if (!max_len || max_len > IST30XX_MAX_NODE_NUM ||
+	    len > DIRECT_MAX_READ_LEN)
+		return -EINVAL;
 
 	if (ist30xx_intr_wait(data, 30) < 0)
 		return 0;
@@ -1290,30 +1322,34 @@ ssize_t ist30xx_direct_show(struct device *dev, struct device_attribute *attr,
 	data->status.event_mode = false;
 	ist30xx_cmd_hold(data, IST30XX_ENABLE);
 
-	buf32 = kzalloc(max_len * sizeof(u32), GFP_KERNEL);
+	buf32 = kcalloc(max_len, sizeof(*buf32), GFP_KERNEL);
+	if (!buf32) {
+		count = -ENOMEM;
+		goto direct_restore;
+	}
+
 	while (len > 0) {
 		if (len < max_len)
 			max_len = len;
 
-		memset(buf32, 0, sizeof(*buf32));
 		ret = ist30xx_burst_read(data->client, addr, buf32, max_len, true);
 		if (unlikely(ret)) {
-			count = sprintf(buf, "I2C Burst read fail\n");
+			count = scnprintf(buf, PAGE_SIZE, "I2C Burst read fail\n");
 			break;
 		}
 		addr += (max_len * IST30XX_DATA_LEN);
 
 		for (i = 0; i < max_len; i++) {
-			count += snprintf(msg, msg_len, "0x%08x ", buf32[i]);
-			strncat(buf, msg, msg_len);
+			count += scnprintf(buf + count, PAGE_SIZE - count,
+					   "0x%08x ", buf32[i]);
 		}
-		count += snprintf(msg, msg_len, "\n");
-		strncat(buf, msg, msg_len);
+		count += scnprintf(buf + count, PAGE_SIZE - count, "\n");
 
 		len -= max_len;
 	}
 	kfree(buf32);
 
+direct_restore:
 	ret = ist30xx_cmd_hold(data, IST30XX_DISABLE);
 	if (ret)
 		tsp_err("Hold disable fail\n");
@@ -1350,12 +1386,17 @@ ssize_t tunes_regcmd_store(struct device *dev, struct device_attribute *attr,
 			   const char *buf, size_t size)
 {
 	int ret = -1;
-	u32 *buf32;
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 
+	if (size < sizeof(ist30xx_tunes))
+		return -EINVAL;
+
+	mutex_lock(&ist30xx_tunes_lock);
 	memcpy(&ist30xx_tunes, buf, sizeof(ist30xx_tunes));
-	buf += sizeof(ist30xx_tunes);
-	buf32 = (u32 *)buf;
+	if (ist30xx_tunes.len > (PAGE_SIZE - 1) / sizeof(u32)) {
+		mutex_unlock(&ist30xx_tunes_lock);
+		return -EINVAL;
+	}
 
 	tunes_cmd_done = false;
 
@@ -1387,15 +1428,17 @@ ssize_t tunes_regcmd_store(struct device *dev, struct device_attribute *attr,
 		break;
 	default:
 		ist30xx_enable_irq(data);
-		return size;
+		goto regcmd_out;
 	}
 	tunes_cmd_done = true;
 
+regcmd_out:
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 
 regcmd_fail:
 	tsp_err("Tunes regcmd i2c_fail, ret=%d\n", ret);
-	return size;
+	goto regcmd_out;
 }
 
 ssize_t tunes_regcmd_show(struct device *dev, struct device_attribute *attr,
@@ -1403,8 +1446,10 @@ ssize_t tunes_regcmd_show(struct device *dev, struct device_attribute *attr,
 {
 	int size;
 
+	mutex_lock(&ist30xx_tunes_lock);
 	size = sprintf(buf, "cmd: 0x%02x, addr: 0x%08x, len: 0x%04x\n",
 			ist30xx_tunes.cmd, ist30xx_tunes.addr, ist30xx_tunes.len);
+	mutex_unlock(&ist30xx_tunes_lock);
 
 	return size;
 }
@@ -1416,22 +1461,29 @@ ssize_t tunes_reg_store(struct device *dev, struct device_attribute *attr,
 {
 	int ret;
 	u32 *buf32 = (u32 *)buf;
-	int waddr, wcnt = 0, len = 0;
+	u32 waddr;
+	int wcnt = 0, len = 0;
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 
+	mutex_lock(&ist30xx_tunes_lock);
 	if (unlikely(ist30xx_tunes.cmd != TUNES_CMD_WRITE)) {
 		tsp_err("error, IST30XX_REG_CMD is not correct!\n");
-		return size;
+		goto regstore_out;
 	}
 
 	if (unlikely(!ist30xx_reg_mode)) {
 		tsp_err("error, IST30XX_REG_CMD is not ready!\n");
-		return size;
+		goto regstore_out;
 	}
 
 	if (unlikely(!tunes_cmd_done)) {
 		tsp_err("error, IST30XX_REG_CMD is not ready!\n");
-		return size;
+		goto regstore_out;
+	}
+
+	if (ist30xx_tunes.len > size / sizeof(*buf32)) {
+		mutex_unlock(&ist30xx_tunes_lock);
+		return -EINVAL;
 	}
 
 	waddr = ist30xx_tunes.addr;
@@ -1444,7 +1496,7 @@ ssize_t tunes_reg_store(struct device *dev, struct device_attribute *attr,
 		ret = ist30xx_write_buf(data->client, waddr, buf32, len);
 		if (unlikely(ret)) {
 			tsp_err("Tunes regstore i2c_fail, ret=%d\n", ret);
-			return size;
+			goto regstore_out;
 		}
 
 		wcnt += len;
@@ -1458,6 +1510,8 @@ ssize_t tunes_reg_store(struct device *dev, struct device_attribute *attr,
 
 	tunes_cmd_done = false;
 
+regstore_out:
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 }
 
@@ -1468,27 +1522,36 @@ ssize_t tunes_reg_show(struct device *dev, struct device_attribute *attr,
 	int size = 0;
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 
+	mutex_lock(&ist30xx_tunes_lock);
 	if (unlikely(ist30xx_tunes.cmd != TUNES_CMD_READ)) {
 		tsp_err("error, IST30XX_REG_CMD is not correct!\n");
-		return 0;
+		goto regshow_out;
 	}
 
 	if (unlikely(!tunes_cmd_done)) {
 		tsp_err("error, IST30XX_REG_CMD is not ready!\n");
-		return 0;
+		goto regshow_out;
+	}
+
+	if (ist30xx_tunes.len >
+	    (PAGE_SIZE - 1) / IST30XX_DATA_LEN) {
+		mutex_unlock(&ist30xx_tunes_lock);
+		return -EINVAL;
 	}
 
 	ret = ist30xx_burst_read(data->client,  ist30xx_tunes.addr, (u32 *)buf,
 			ist30xx_tunes.len, false);
 	if (unlikely(ret)) {
 		tsp_err("Tunes regshow i2c_fail, ret=%d\n", ret);
-		return size;
+		goto regshow_out;
 	}
 
 	size = ist30xx_tunes.len * IST30XX_DATA_LEN;
 
 	tunes_cmd_done = false;
 
+regshow_out:
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 }
 
@@ -1500,23 +1563,39 @@ ssize_t tunes_adb_store(struct device *dev, struct device_attribute *attr,
 	char *tmp, *ptr;
 	char token[9];
 	u32 cmd, addr, len, val;
-	int write_len;
+	int payload_offset = 0;
+	u32 write_len;
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 
-	sscanf(buf, "%x %x %x", &cmd, &addr, &len);
+	if (sscanf(buf, "%x %x %x %n", &cmd, &addr, &len,
+		   &payload_offset) != 3 || payload_offset < 0 ||
+	    (size_t)payload_offset > size)
+		return -EINVAL;
 
+	mutex_lock(&ist30xx_tunes_lock);
 	switch (cmd) {
 	case TUNES_CMD_WRITE:   /* write cmd */
+		if (len > (size - payload_offset) / 8) {
+			mutex_unlock(&ist30xx_tunes_lock);
+			return -EINVAL;
+		}
+
 		write_len = 0;
-		ptr = (char *)(buf + 15);
+		ptr = (char *)(buf + payload_offset);
 
 		while (write_len < len) {
 			memcpy(token, ptr, 8);
 			token[8] = 0;
 			val = simple_strtoul(token, &tmp, 16);
+			if (tmp != token + 8) {
+				mutex_unlock(&ist30xx_tunes_lock);
+				return -EINVAL;
+			}
+
 			ret = ist30xx_write_buf(data->client, addr, &val, 1);
 			if (unlikely(ret)) {
 				tsp_err("Tunes regstore i2c_fail, ret=%d\n", ret);
+				mutex_unlock(&ist30xx_tunes_lock);
 				return size;
 			}
 
@@ -1527,6 +1606,11 @@ ssize_t tunes_adb_store(struct device *dev, struct device_attribute *attr,
 		break;
 
 	case TUNES_CMD_READ:   /* read cmd */
+		if (len > ARRAY_SIZE(ist30xx_frame_buf) ||
+		    len > (PAGE_SIZE - 9) / 8) {
+			mutex_unlock(&ist30xx_tunes_lock);
+			return -EINVAL;
+		}
 		ist30xx_tunes.cmd = cmd;
 		ist30xx_tunes.addr = addr;
 		ist30xx_tunes.len = len;
@@ -1534,7 +1618,6 @@ ssize_t tunes_adb_store(struct device *dev, struct device_attribute *attr,
 
 	case TUNES_CMD_REG_ENTER:   /* enter */
 		ist30xx_disable_irq(data);
-
 		ret = ist30xx_cmd_hold(data, IST30XX_ENABLE);
 		if (unlikely(ret < 0))
 			goto cmd_fail;
@@ -1557,13 +1640,16 @@ ssize_t tunes_adb_store(struct device *dev, struct device_attribute *attr,
 		break;
 
 	default:
-		break;
+		mutex_unlock(&ist30xx_tunes_lock);
+		return -EINVAL;
 	}
 
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 
 cmd_fail:
 	tsp_err("Tunes adb i2c_fail\n");
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 }
 
@@ -1572,29 +1658,34 @@ ssize_t tunes_adb_show(struct device *dev, struct device_attribute *attr,
 {
 	int ret;
 	int i, len, size = 0;
-	char reg_val[10];
 	struct ist30xx_data *data = dev_get_drvdata(dev);
 
+	mutex_lock(&ist30xx_tunes_lock);
 	tsp_info("tunes_adb_show,%08x,%d\n", ist30xx_tunes.addr, ist30xx_tunes.len);
+
+	if (ist30xx_tunes.len > ARRAY_SIZE(ist30xx_frame_buf) ||
+	    ist30xx_tunes.len > (PAGE_SIZE - 9) / 8) {
+		mutex_unlock(&ist30xx_tunes_lock);
+		return -EINVAL;
+	}
 
 	ret = ist30xx_burst_read(data->client, ist30xx_tunes.addr,
 			ist30xx_frame_buf, ist30xx_tunes.len, false);
 	if (unlikely(ret)) {
 		tsp_err("Tunes adbshow i2c_fail, ret=%d\n", ret);
+		mutex_unlock(&ist30xx_tunes_lock);
 		return size;
 	}
 
-	size = 0;
-	buf[0] = 0;
-	len = sprintf(reg_val, "%08x", ist30xx_tunes.addr);
-	strcat(buf, reg_val);
-	size += len;
+	size += scnprintf(buf + size, PAGE_SIZE - size, "%08x",
+			  ist30xx_tunes.addr);
 	for (i = 0; i < ist30xx_tunes.len; i++) {
-		len = sprintf(reg_val, "%08x", ist30xx_frame_buf[i]);
-		strcat(buf, reg_val);
+		len = scnprintf(buf + size, PAGE_SIZE - size, "%08x",
+				ist30xx_frame_buf[i]);
 		size += len;
 	}
 
+	mutex_unlock(&ist30xx_tunes_lock);
 	return size;
 }
 
@@ -1657,8 +1748,6 @@ ssize_t ist30xx_rec_mode_store(struct device *dev,
 				255, 255);
 
 		fp->f_op->write(fp, header, count, &fp->f_pos);
-		fput(fp);
-
 		filp_close(fp, NULL);
 	}
 
@@ -1749,8 +1838,6 @@ ssize_t ist30xx_rec_mode_show(struct device *dev, struct device_attribute *attr,
 				255, 255);
 
 		fp->f_op->write(fp, header, count, &fp->f_pos);
-		fput(fp);
-
 		filp_close(fp, NULL);
 
 		data->rec_mode = 2;
