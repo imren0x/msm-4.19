@@ -188,7 +188,7 @@
 
 			status = "disabled";
 
-			AW2013_LED(white, 0)
+			AW2013_LED(red, 0)
 		};
 	};
 
