@@ -47,7 +47,9 @@
 
 
 #define FW_IHEX_NAME "synaptics/startup_fw_update.bin"
+#define FW_IHEX_NAME_LANSI "synaptics/startup_fw_update_lansi.bin"
 #define FW_IMAGE_NAME "synaptics/startup_fw_update.img"
+#define FW_IMAGE_NAME_LANSI "synaptics/startup_fw_update_lansi.img"
 
 #define DO_STARTUP_FW_UPDATE
 
@@ -4519,10 +4521,20 @@ static int fwu_start_reflash (void)
 	pr_notice ("%s: Start of reflash process\n", __func__);
 
 	if (fwu->image == NULL) {
-		if (rmi4_data->hw_if->board_data->fw_name)
-			image_name = rmi4_data->hw_if->board_data->fw_name;
-		else
+		struct synaptics_dsx_board_data *bdata =
+				rmi4_data->hw_if->board_data;
+
+		if (bdata->alternate_i2c_addr != (unsigned short)-1 &&
+				bdata->active_i2c_addr == bdata->alternate_i2c_addr) {
+			if (bdata->alternate_fw_name)
+				image_name = bdata->alternate_fw_name;
+			else
+				image_name = FW_IMAGE_NAME_LANSI;
+		} else if (bdata->fw_name) {
+			image_name = bdata->fw_name;
+		} else {
 			image_name = FW_IMAGE_NAME;
+		}
 
 		retval = secure_memcpy (fwu->image_name, MAX_IMAGE_NAME_LEN,
 				image_name, strlen(image_name),
@@ -4982,8 +4994,11 @@ static int fwu_recovery_reset (void)
 static int fwu_start_recovery (void)
 {
 	int retval;
+	const char *image_name;
 	const struct firmware *fw_entry = NULL;
 	struct synaptics_rmi4_data *rmi4_data = fwu->rmi4_data;
+	struct synaptics_dsx_board_data *bdata =
+			rmi4_data->hw_if->board_data;
 
 	if (rmi4_data->sensor_sleep) {
 		dev_err (rmi4_data->pdev->dev.parent,
@@ -4999,9 +5014,16 @@ static int fwu_start_recovery (void)
 	pr_notice ("%s: Start of recovery process\n", __func__);
 
 	if (fwu->image == NULL) {
+		if (bdata->alternate_i2c_addr != (unsigned short)-1 &&
+				bdata->active_i2c_addr == bdata->alternate_i2c_addr)
+			image_name = FW_IHEX_NAME_LANSI;
+		else
+			image_name = FW_IHEX_NAME;
+
 		retval = secure_memcpy (fwu->image_name, MAX_IMAGE_NAME_LEN,
-				FW_IHEX_NAME, sizeof (FW_IHEX_NAME),
-				sizeof (FW_IHEX_NAME));
+				(const unsigned char *)image_name,
+				strlen (image_name) + 1,
+				strlen (image_name) + 1);
 		if (retval < 0) {
 			dev_err (rmi4_data->pdev->dev.parent,
 					"%s: Failed to copy ihex file name\n",

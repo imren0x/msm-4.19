@@ -100,7 +100,10 @@ struct synaptics_dsx_board_data {
 	int max_y_for_2d;
 	unsigned long irq_flags;
 	unsigned short i2c_addr;
+	unsigned short active_i2c_addr;
+	unsigned short alternate_i2c_addr;
 	unsigned short ub_i2c_addr;
+	bool i2c_addr_detected;
 	unsigned short device_descriptor_addr;
 	unsigned int panel_x;
 	unsigned int panel_y;
@@ -115,6 +118,7 @@ struct synaptics_dsx_board_data {
 	struct synaptics_dsx_button_map *cap_button_map;
 	struct synaptics_dsx_button_map *vir_button_map;
 	const char *fw_name;
+	const char *alternate_fw_name;
 };
 #endif
 #endif
