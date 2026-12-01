@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
+ * Copyright (C) 2018-2019 XiaoMi, Inc.
+ */
+
+&spi_6 {
+	status = "okay";
+};
+
+&spi_peel_ir {
+	status = "okay";
+};
+
+&led_aw2013 {
+	status = "okay";
+};
+
+&i2c_2 {
+	status = "okay";
+
+	led_aw2023: aw2023@46 {
+		compatible = "awinic,aw2023_led";
+		reg = <0x46>;
+		vdd-supply = <&pm8953_l10>;
+		vcc-supply = <&pm8953_l5>;
+
+		aw2023,red {
+			aw2023,name = "white";
+			aw2023,id = <0>;
+			aw2023,imax = <2>;
+			aw2023,led-current = <0x0f>;
+			aw2023,max-brightness = <0x96>;
+			aw2023,rise-time-ms = <6>;
+			aw2023,hold-time-ms = <0>;
+			aw2023,fall-time-ms = <6>;
+			aw2023,off-time-ms = <4>;
+		};
+	};
+};
+
+&soc {
+	qcom,wcnss-wlan@0a000000 {
+		qcom,iris-vddrfa-voltage-level = <1380000 0 1380000>;
+	};
+};
