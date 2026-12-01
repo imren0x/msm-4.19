@@ -197,11 +197,37 @@ static int parse_dt(struct device *dev, struct synaptics_dsx_board_data *bdata)
 		bdata->ub_i2c_addr = -1;
 	}
 
+	prop = of_find_property(np, "synaptics,alternate-i2c-addr", NULL);
+	if (prop && prop->length) {
+		retval = of_property_read_u32(np,
+				"synaptics,alternate-i2c-addr", &value);
+		if (retval < 0) {
+			dev_err(dev, "%s: Unable to read synaptics,alternate-i2c-addr property\n",
+					__func__);
+			return retval;
+		}
+		if (value > MASK_7BIT) {
+			dev_err(dev, "%s: Invalid alternate I2C address %#x\n",
+					__func__, value);
+			return -EINVAL;
+		}
+		bdata->alternate_i2c_addr = (unsigned short)value;
+	} else {
+		bdata->alternate_i2c_addr = -1;
+	}
+
 	retval = of_property_read_string(np, "synaptics,fw-name", &name);
 	if (retval < 0)
 		bdata->fw_name = NULL;
 	else
 		bdata->fw_name = name;
+
+	retval = of_property_read_string(np, "synaptics,alternate-fw-name",
+			&name);
+	if (retval < 0)
+		bdata->alternate_fw_name = NULL;
+	else
+		bdata->alternate_fw_name = name;
 
 
 	prop = of_find_property(np, "synaptics,cap-button-codes", NULL);
@@ -276,15 +302,41 @@ static int synaptics_rmi4_i2c_alloc_buf(struct synaptics_rmi4_data *rmi4_data,
 static void synaptics_rmi4_i2c_check_addr(struct synaptics_rmi4_data *rmi4_data,
 		struct i2c_client *i2c)
 {
-	if (hw_if.board_data->ub_i2c_addr == -1)
+	struct synaptics_dsx_board_data *bdata = hw_if.board_data;
+
+	if (!bdata->i2c_addr_detected &&
+			bdata->alternate_i2c_addr != (unsigned short)-1) {
+		if (bdata->i2c_addr == i2c->addr)
+			bdata->i2c_addr = bdata->alternate_i2c_addr;
+		else
+			bdata->i2c_addr = i2c->addr;
+		return;
+	}
+
+	if (bdata->ub_i2c_addr == (unsigned short)-1)
 		return;
 
-	if (hw_if.board_data->i2c_addr == i2c->addr)
-		hw_if.board_data->i2c_addr = hw_if.board_data->ub_i2c_addr;
+	if (bdata->i2c_addr == bdata->ub_i2c_addr)
+		bdata->i2c_addr = bdata->active_i2c_addr;
 	else
-		hw_if.board_data->i2c_addr = i2c->addr;
+		bdata->i2c_addr = bdata->ub_i2c_addr;
+}
 
-	return;
+static void synaptics_rmi4_i2c_mark_addr_detected(
+		struct synaptics_rmi4_data *rmi4_data,
+		struct synaptics_dsx_board_data *bdata)
+{
+	if (bdata->i2c_addr_detected ||
+			bdata->alternate_i2c_addr == (unsigned short)-1 ||
+			(bdata->i2c_addr != bdata->active_i2c_addr &&
+			 bdata->i2c_addr != bdata->alternate_i2c_addr))
+		return;
+
+	bdata->active_i2c_addr = bdata->i2c_addr;
+	bdata->i2c_addr_detected = true;
+	dev_info(rmi4_data->pdev->dev.parent,
+			"Detected touchscreen at I2C address 0x%02x\n",
+			bdata->active_i2c_addr);
 }
 
 static int synaptics_rmi4_i2c_set_page(struct synaptics_rmi4_data *rmi4_data,
@@ -385,8 +437,11 @@ static int synaptics_rmi4_i2c_read(struct synaptics_rmi4_data *rmi4_data,
 		xfer_msgs = remaining_msgs;
 		for (retry = 0; retry < SYN_I2C_RETRY_TIMES; retry++) {
 			retval = i2c_transfer(adap, &msg[index], xfer_msgs);
-			if (retval == xfer_msgs)
+			if (retval == xfer_msgs) {
+				synaptics_rmi4_i2c_mark_addr_detected(
+						rmi4_data, hw_if.board_data);
 				break;
+			}
 
 			dev_err(rmi4_data->pdev->dev.parent,
 					"%s: I2C retry %d\n",
@@ -548,7 +603,12 @@ static int synaptics_rmi4_i2c_probe(struct i2c_client *client,
 					__func__);
 			return -ENOMEM;
 		}
-		parse_dt(&client->dev, hw_if.board_data);
+		retval = parse_dt(&client->dev, hw_if.board_data);
+		if (retval < 0) {
+			kfree(synaptics_dsx_i2c_device);
+			synaptics_dsx_i2c_device = NULL;
+			return retval;
+		}
 	}
 #else
 	hw_if.board_data = client->dev.platform_data;
@@ -556,6 +616,12 @@ static int synaptics_rmi4_i2c_probe(struct i2c_client *client,
 
 	hw_if.bus_access = &bus_access;
 	hw_if.board_data->i2c_addr = client->addr;
+	hw_if.board_data->active_i2c_addr = client->addr;
+	hw_if.board_data->i2c_addr_detected = false;
+	if (!client->dev.of_node) {
+		hw_if.board_data->alternate_i2c_addr = (unsigned short)-1;
+		hw_if.board_data->alternate_fw_name = NULL;
+	}
 
 	synaptics_dsx_i2c_device->name = PLATFORM_DRIVER_NAME;
 	synaptics_dsx_i2c_device->id = 0;
