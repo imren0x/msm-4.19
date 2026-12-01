@@ -346,9 +346,9 @@ static irqreturn_t gf_irq(int irq, void *handle)
 {
 #if defined(GF_NETLINK_ENABLE)
 	struct gf_dev *gf_dev = &gf;
-	char msg = GF_NET_EVENT_IRQ;
+	u8 msg = GF_NET_EVENT_IRQ;
 	__pm_wakeup_event(fp_wakelock, WAKELOCK_HOLD_TIME);
-	ysl_sendnlmsg(&msg);
+	ysl_sendnlmsg(msg);
 	if (gf_dev->device_available == 1) {
 		gf_dev->wait_finger_down = false;
 		// schedule_work(&gf_dev->work);
@@ -688,7 +688,7 @@ static const struct file_operations proc_file_ops = {
 	struct gf_dev *gf_dev;
 	struct fb_event *evdata = data;
 	unsigned int blank;
-	char msg = 0;
+	u8 msg = 0;
 
 	if (val != FB_EVENT_BLANK)
 		return 0;
@@ -704,7 +704,7 @@ static const struct file_operations proc_file_ops = {
 				gf_dev->wait_finger_down = true;
 #if defined(GF_NETLINK_ENABLE)
 				msg = GF_NET_EVENT_FB_BLACK;
-				ysl_sendnlmsg(&msg);
+				ysl_sendnlmsg(msg);
 #elif defined(GF_FASYNC)
 				if (gf_dev->async)
 					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);
@@ -716,7 +716,7 @@ static const struct file_operations proc_file_ops = {
 				gf_dev->fb_black = 0;
 #if defined(GF_NETLINK_ENABLE)
 				msg = GF_NET_EVENT_FB_UNBLACK;
-				ysl_sendnlmsg(&msg);
+				ysl_sendnlmsg(msg);
 #elif defined(GF_FASYNC)
 				if (gf_dev->async)
 					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);

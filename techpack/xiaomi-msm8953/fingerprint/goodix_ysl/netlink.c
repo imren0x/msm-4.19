@@ -15,20 +15,19 @@
 
 #define NETLINK_TEST 25
 #define MAX_MSGSIZE 32
-static int pid = -1;
+static u32 pid;
 struct sock *ysl_nl_sk;
 
-int ysl_sendnlmsg(char *msg)
+int ysl_sendnlmsg(u8 message)
 {
 	struct sk_buff *skb;
 	struct nlmsghdr *nlh;
-	int len = NLMSG_SPACE(MAX_MSGSIZE);
-	int ret = 0;
+	int ret;
 
-	if (!msg || !ysl_nl_sk || !pid)
+	if (!ysl_nl_sk || !pid)
 		return -ENODEV;
 
-	skb = alloc_skb(len, GFP_ATOMIC);
+	skb = alloc_skb(NLMSG_SPACE(MAX_MSGSIZE), GFP_ATOMIC);
 	if (!skb)
 		return -ENOMEM;
 
@@ -41,8 +40,8 @@ int ysl_sendnlmsg(char *msg)
 	NETLINK_CB(skb).portid = 0;
 	NETLINK_CB(skb).dst_group = 0;
 
-	memcpy(NLMSG_DATA(nlh), msg, sizeof(char));
-	pr_debug("send message: %d\n", *(char *)NLMSG_DATA(nlh));
+	memset(NLMSG_DATA(nlh), 0, MAX_MSGSIZE);
+	((u8 *)NLMSG_DATA(nlh))[0] = message;
 
 	ret = netlink_unicast(ysl_nl_sk, skb, pid, MSG_DONTWAIT);
 	if (ret > 0)
@@ -55,18 +54,16 @@ void ysl_nl_data_ready(struct sk_buff *__skb)
 {
 	struct sk_buff *skb;
 	struct nlmsghdr *nlh;
-	char str[100];
 
 	skb = skb_get(__skb);
-	if (skb->len >= NLMSG_SPACE(0)) {
+	if (skb->len >= NLMSG_HDRLEN) {
 		nlh = nlmsg_hdr(skb);
-
-		memcpy(str, NLMSG_DATA(nlh), sizeof(str));
-		pid = nlh->nlmsg_pid;
-
-		kfree_skb(skb);
+		if (nlh->nlmsg_len >= NLMSG_HDRLEN &&
+		    nlh->nlmsg_len <= skb->len) {
+			pid = nlh->nlmsg_pid;
+		}
 	}
-
+	kfree_skb(skb);
 }
 
 

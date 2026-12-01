@@ -159,18 +159,15 @@ peelir_write(struct peelir_data *peelir, size_t len)
 static int peelir_write_message(struct peelir_data *peelir,
 		struct spi_ioc_transfer *u_xfers)
 {
-	u8 *buf;
-	int status = -EFAULT;
-
-	buf = peelir->buffer; TRACE
+	int status;
 
 	if (u_xfers->len > bufsiz)
-		status = -EMSGSIZE;
-
-	if (u_xfers->tx_buf)
-		if (copy_from_user(buf, (const u8 __user *)
-					(uintptr_t) u_xfers->tx_buf,
-					u_xfers->len))
+		return -EMSGSIZE;
+	if (!u_xfers->len || !u_xfers->tx_buf)
+		return -EINVAL;
+	if (copy_from_user(peelir->buffer, (const u8 __user *)
+				(uintptr_t)u_xfers->tx_buf, u_xfers->len))
+		return -EFAULT;
 
 	peelir->spi->bits_per_word = u_xfers->bits_per_word;
 

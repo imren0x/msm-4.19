@@ -412,12 +412,12 @@ static irqreturn_t gf_irq(int irq, void *handle)
 #if defined(GF_NETLINK_ENABLE)
 
 	struct gf_dev *gf_dev = &gf;
-	char temp = GF_NET_EVENT_IRQ;
+	u8 temp = GF_NET_EVENT_IRQ;
 	gf_dbg("enter irq %s\n", __func__);
 
 	__pm_wakeup_event(gf_dev->ttw_wl, msecs_to_jiffies(1000));
 
-	sendnlmsg(&temp);
+	sendnlmsg(temp);
 #elif defined (GF_FASYNC)
 
 	struct gf_dev *gf_dev = &gf;
@@ -575,7 +575,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 	unsigned int blank;
 
 #if defined(GF_NETLINK_ENABLE)
-		char temp = 0;
+		u8 temp = 0;
 #endif
 
 	if (val != FB_EARLY_EVENT_BLANK)
@@ -591,7 +591,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 				gf_dev->fb_black = 1;
 #if defined(GF_NETLINK_ENABLE)
 				temp = GF_NET_EVENT_FB_BLACK;
-				sendnlmsg(&temp);
+				sendnlmsg(temp);
 #elif defined (GF_FASYNC)
 				if (gf_dev->async) {
 					kill_fasync(&gf_dev->async, SIGIO,
@@ -607,7 +607,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 				gf_dev->fb_black = 0;
 #if defined(GF_NETLINK_ENABLE)
 				temp = GF_NET_EVENT_FB_UNBLACK;
-				sendnlmsg(&temp);
+				sendnlmsg(temp);
 #elif defined (GF_FASYNC)
 				if (gf_dev->async) {
 					kill_fasync(&gf_dev->async, SIGIO,

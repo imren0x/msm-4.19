@@ -149,6 +149,10 @@ int32_t CTP_I2C_READ(struct i2c_client *client, uint16_t address, uint8_t *buf,
 	int32_t ret = -1;
 	int32_t retries = 0;
 
+	if (!client || !buf || !ts || !len ||
+	    len - 1 > sizeof(ts->xbuf))
+		return -EINVAL;
+
 	mutex_lock(&ts->xbuf_lock);
 
 	msgs[0].flags = !I2C_M_RD;
@@ -172,7 +176,8 @@ int32_t CTP_I2C_READ(struct i2c_client *client, uint16_t address, uint8_t *buf,
 		ret = -EIO;
 	}
 
-	memcpy(buf + 1, ts->xbuf, len - 1);
+	if (ret == 2)
+		memcpy(buf + 1, ts->xbuf, len - 1);
 
 	mutex_unlock(&ts->xbuf_lock);
 
@@ -506,11 +511,17 @@ static ssize_t nvt_flash_read(struct file *file, char __user *buff, size_t count
 		NVT_ERR("error count=%zu\n", count);
 		return -EFAULT;
 	}
+	if (count < 2)
+		return -EINVAL;
 
 	if (copy_from_user(str, buff, count)) {
 		NVT_ERR("copy from user error\n");
 		return -EFAULT;
 	}
+
+	if (!str[1] || str[1] > count - 2 ||
+	    str[1] > sizeof(str) - 2)
+		return -EINVAL;
 
 #if NVT_TOUCH_ESD_PROTECT
 	/*
@@ -2642,6 +2653,7 @@ static ssize_t nvt_spi_flash_read(
 	int32_t retries = 0;
 	int8_t spi_wr = 0;
 	uint8_t *buf;
+	size_t transfer_len;
 
 	if ((count > NVT_SPI_TRANSFER_LEN + 3) || (count < 3)) {
 		NVT_ERR("invalid transfer len!\n");
@@ -2671,6 +2683,14 @@ static ssize_t nvt_spi_flash_read(
 		goto out;
 	}
 
+	transfer_len = ((str[0] & 0x7F) << 8) | str[1];
+	if (!transfer_len || transfer_len > count - 2 ||
+	    (str[0] >> 7 == NVT_SPI_READ &&
+	     transfer_len > NVT_SPI_READ_LEN - NVT_SPI_DUMMY_BYTES)) {
+		ret = -EINVAL;
+		goto out;
+	}
+
 #if NVT_SPI_TOUCH_ESD_PROTECT
 	/*
 	 * stop esd check work to avoid case that 0x77 report righ after here to enable esd
@@ -2681,11 +2701,11 @@ static ssize_t nvt_spi_flash_read(
 #endif /* #if NVT_SPI_TOUCH_ESD_PROTECT */
 
 	spi_wr = str[0] >> 7;
-	memcpy(buf, str+2, ((str[0] & 0x7F) << 8) | str[1]);
+	memcpy(buf, str + 2, transfer_len);
 
 	if (spi_wr == NVT_SPI_WRITE) {	//SPI write
 		while (retries < 20) {
-			ret = nvt_spi_write(buf, ((str[0] & 0x7F) << 8) | str[1]);
+			ret = nvt_spi_write(buf, transfer_len);
 			if (!ret)
 				break;
 			NVT_ERR("error, retries=%d, ret=%d\n", retries, ret);
@@ -2700,7 +2720,7 @@ static ssize_t nvt_spi_flash_read(
 		}
 	} else if (spi_wr == NVT_SPI_READ) {	//SPI read
 		while (retries < 20) {
-			ret = nvt_spi_read(buf, ((str[0] & 0x7F) << 8) | str[1]);
+			ret = nvt_spi_read(buf, transfer_len);
 			if (!ret)
 				break;
 			NVT_ERR("error, retries=%d, ret=%d\n", retries, ret);
@@ -2708,18 +2728,15 @@ static ssize_t nvt_spi_flash_read(
 			retries++;
 		}
 
-		memcpy(str+2, buf, ((str[0] & 0x7F) << 8) | str[1]);
-		// copy buff to user if spi transfer
-		if (retries < 20) {
-			if (copy_to_user(buff, str, count)) {
-				ret = -EFAULT;
-				goto out;
-			}
-		}
-
 		if (unlikely(retries == 20)) {
 			NVT_ERR("error, ret = %d\n", ret);
 			ret = -EIO;
+			goto out;
+		}
+
+		memcpy(str + 2, buf, transfer_len);
+		if (copy_to_user(buff, str, count)) {
+			ret = -EFAULT;
 			goto out;
 		}
 	} else {

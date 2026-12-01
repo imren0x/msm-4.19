@@ -323,11 +323,11 @@ static void nav_event_input(struct gf_dev *gf_dev, gf_nav_event_t nav_event)
 static irqreturn_t gf_irq(int irq, void *handle)
 {
 #if defined(GF_NETLINK_ENABLE)
-	char msg = GF_NET_EVENT_IRQ;
+	u8 msg = GF_NET_EVENT_IRQ;
 	struct gf_dev *gf_dev = &gf;
 
 	__pm_wakeup_event(fp_wakelock, msecs_to_jiffies(WAKELOCK_HOLD_TIME));
-	rosy_sendnlmsg(&msg);
+	rosy_sendnlmsg(msg);
 	if ((gf_dev->wait_finger_down == true) && (gf_dev->device_available == 1) && (gf_dev->fb_black == 1)) {
 		gf_dev->wait_finger_down = false;
 		schedule_work(&gf_dev->work);
@@ -666,7 +666,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 	struct gf_dev *gf_dev;
 	struct fb_event *evdata = data;
 	unsigned int blank;
-	char msg = 0;
+	u8 msg = 0;
 
 	if (val != FB_EVENT_BLANK)
 		return 0;
@@ -682,7 +682,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 				gf_dev->wait_finger_down = true;
 #if defined(GF_NETLINK_ENABLE)
 				msg = GF_NET_EVENT_FB_BLACK;
-				rosy_sendnlmsg(&msg);
+				rosy_sendnlmsg(msg);
 #elif defined(GF_FASYNC)
 				if (gf_dev->async)
 					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);
@@ -694,7 +694,7 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 				gf_dev->fb_black = 0;
 #if defined(GF_NETLINK_ENABLE)
 				msg = GF_NET_EVENT_FB_UNBLACK;
-				rosy_sendnlmsg(&msg);
+				rosy_sendnlmsg(msg);
 #elif defined(GF_FASYNC)
 				if (gf_dev->async)
 					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);

@@ -201,6 +201,9 @@ s32 init_wr_node(struct i2c_client *client)
 	goodix_proc_entry = proc_create(procname, 0666, NULL, &gtp_proc_ops);
 	if (!goodix_proc_entry) {
 		dev_err(&gt_client->dev, "Couldn't create proc entry!");
+		unregister_i2c_func();
+		kfree(cmd_head.data);
+		cmd_head.data = NULL;
 		return FAIL;
 	}
 
@@ -269,6 +272,9 @@ static u8 comfirm(void)
 	s32 i = 0;
 	u8 buf[32];
 
+	if (cmd_head.addr_len != GTP_ADDR_LENGTH)
+		return FAIL;
+
 	memcpy(buf, cmd_head.flag_addr, cmd_head.addr_len);
 
 	for (i = 0; i < cmd_head.times; i++) {
@@ -302,11 +308,26 @@ ssize_t goodix_tool_write(struct file *filp, const char __user *buff,
 	s32 ret = 0;
 	struct goodix_ts_data *ts = i2c_get_clientdata(gt_client);
 
+	if (len < CMD_HEAD_LENGTH)
+		return -EINVAL;
+
 	ret = copy_from_user(&cmd_head, buff, CMD_HEAD_LENGTH);
 	if (ret) {
 		dev_err(&gt_client->dev, "copy_from_user failed.");
 		return -EPERM;
 	}
+
+	if ((cmd_head.wr == 0 || cmd_head.wr == 1) &&
+	    cmd_head.addr_len != GTP_ADDR_LENGTH)
+		return -EINVAL;
+
+	if ((cmd_head.wr == 1 || cmd_head.wr == 3 ||
+	     cmd_head.wr == 17) &&
+	    cmd_head.data_len > len - CMD_HEAD_LENGTH)
+		return -EINVAL;
+
+	if (cmd_head.wr == 3 && cmd_head.data_len > sizeof(IC_TYPE))
+		return -EINVAL;
 
 	dev_dbg(&gt_client->dev, "[Operation]wr: %02X", cmd_head.wr);
 	dev_dbg(&gt_client->dev,
@@ -458,6 +479,9 @@ ssize_t goodix_tool_read(struct file *file, char __user *page,
 			msleep(cmd_head.delay);
 
 		data_len = cmd_head.data_len;
+		if (data_len > size)
+			return -EINVAL;
+
 		addr = (cmd_head.addr[0] << 8) + cmd_head.addr[1];
 		loc = 0;
 

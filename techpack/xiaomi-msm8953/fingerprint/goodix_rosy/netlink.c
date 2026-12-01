@@ -16,57 +16,55 @@
 #define NETLINK_TEST 25
 #define MAX_MSGSIZE 32
 
-static int rosy_pid = -1;
+static u32 rosy_pid;
 static struct sock *rosy_nl_sk;
 
-int rosy_sendnlmsg(char *msg)
+int rosy_sendnlmsg(u8 message)
 {
-    struct sk_buff *skb_1;
-    struct nlmsghdr *nlh;
-    int len = NLMSG_SPACE(MAX_MSGSIZE);
-    int ret = 0;
+	struct sk_buff *skb;
+	struct nlmsghdr *nlh;
+	int ret;
 
-    if (!msg || !rosy_nl_sk || !rosy_pid)
-        return -ENODEV;
+	if (!rosy_nl_sk || !rosy_pid)
+		return -ENODEV;
 
-    skb_1 = alloc_skb(len, GFP_ATOMIC);
-    if (!skb_1)
-        return -ENOMEM;
+	skb = alloc_skb(NLMSG_SPACE(MAX_MSGSIZE), GFP_ATOMIC);
+	if (!skb)
+		return -ENOMEM;
 
-    nlh = nlmsg_put(skb_1, 0, 0, 0, MAX_MSGSIZE, 0);
-    if (!nlh) {
-        kfree_skb(skb_1);
-        return -EMSGSIZE;
-    }
+	nlh = nlmsg_put(skb, 0, 0, 0, MAX_MSGSIZE, 0);
+	if (!nlh) {
+		kfree_skb(skb);
+		return -EMSGSIZE;
+	}
 
-    NETLINK_CB(skb_1).portid = 0;
-    NETLINK_CB(skb_1).dst_group = 0;
+	NETLINK_CB(skb).portid = 0;
+	NETLINK_CB(skb).dst_group = 0;
 
-    memcpy(NLMSG_DATA(nlh), msg, sizeof(char));
-    pr_debug("send message: %d\n", *(char *)NLMSG_DATA(nlh));
+	memset(NLMSG_DATA(nlh), 0, MAX_MSGSIZE);
+	((u8 *)NLMSG_DATA(nlh))[0] = message;
 
-    ret = netlink_unicast(rosy_nl_sk, skb_1, rosy_pid, MSG_DONTWAIT);
-    if (ret > 0)
-        ret = 0;
+	ret = netlink_unicast(rosy_nl_sk, skb, rosy_pid, MSG_DONTWAIT);
+	if (ret > 0)
+		ret = 0;
 
-    return ret;
+	return ret;
 }
 
 static void rosy_nl_data_ready(struct sk_buff *__skb)
 {
-    struct sk_buff *skb;
-    struct nlmsghdr *nlh;
-    char str[100];
+	struct sk_buff *skb;
+	struct nlmsghdr *nlh;
 
-    skb = skb_get(__skb);
-    if (skb->len >= NLMSG_SPACE(0)) {
-        nlh = nlmsg_hdr(skb);
-
-        memcpy(str, NLMSG_DATA(nlh), sizeof(str));
-        rosy_pid = nlh->nlmsg_pid;
-
-        kfree_skb(skb);
-    }
+	skb = skb_get(__skb);
+	if (skb->len >= NLMSG_HDRLEN) {
+		nlh = nlmsg_hdr(skb);
+		if (nlh->nlmsg_len >= NLMSG_HDRLEN &&
+		    nlh->nlmsg_len <= skb->len) {
+			rosy_pid = nlh->nlmsg_pid;
+		}
+	}
+	kfree_skb(skb);
 }
 
 int rosy_netlink_init(void)
