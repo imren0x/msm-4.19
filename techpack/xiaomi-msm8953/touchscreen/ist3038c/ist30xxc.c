@@ -844,7 +844,7 @@ void recording_data(struct ist30xx_data *data, bool idle)
 	u32 addr = 0;
 	u32 len;
 	u32 *buf32;
-	const int msg_len = 128;
+	enum { msg_len = 128 };
 	char msg[msg_len];
 	char *buf;
 	TSP_INFO *tsp = &data->tsp_info;
@@ -944,7 +944,7 @@ static irqreturn_t ist30xx_irq_thread(int irq, void *ptr)
 	struct ist30xx_data *data = (struct ist30xx_data *)ptr;
 	int offset = 1;
 	u32 t_status;
-	u32 msg[IST30XX_MAX_FINGERS * 2 + offset];
+	u32 msg[IST30XX_MAX_FINGERS * 2 + 1];
 	u32 *buf32;
 	u32 debugBuf32[IST30XX_MAX_DEBUGINFO / IST30XX_DATA_LEN];
 #ifdef IST30XX_TRACKING_MODE

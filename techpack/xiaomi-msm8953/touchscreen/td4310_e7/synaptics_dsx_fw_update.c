@@ -5745,7 +5745,7 @@ static ssize_t fwu_sysfs_read_lockdown_code_show (struct device *dev,
 {
 	unsigned short lockdown_data_size;
 	unsigned char *lockdown_data;
-	char ld_val[2];
+	char ld_val[3];
 	int retval = 0;
 	int i = 0;
 
@@ -5753,6 +5753,12 @@ static ssize_t fwu_sysfs_read_lockdown_code_show (struct device *dev,
 		return -EBUSY;
 
 	lockdown_data_size = fwu->blkcount.tddi_lockdown_data * fwu->block_size;
+
+	if (lockdown_data_size > (PAGE_SIZE - 1) / 2) {
+		mutex_unlock(&fwu_sysfs_mutex);
+		return -EOVERFLOW;
+	}
+
 	lockdown_data = kzalloc (lockdown_data_size, GFP_KERNEL);
 	if (!lockdown_data) {
 		mutex_unlock (&fwu_sysfs_mutex);
@@ -5765,10 +5771,11 @@ static ssize_t fwu_sysfs_read_lockdown_code_show (struct device *dev,
 		return -EINVAL;
 	}
 
+	buf[0] = '\0';
 	for (i = 0; i < lockdown_data_size; i++) {
-		retval += snprintf(ld_val, PAGE_SIZE, "%02x",
+		retval += snprintf(ld_val, sizeof(ld_val), "%02x",
 				*(lockdown_data + i));
-		strlcat (buf, ld_val, lockdown_data_size);
+		strlcat(buf, ld_val, PAGE_SIZE);
 	}
 	*(buf + retval) = '\n';
 	kfree (lockdown_data);

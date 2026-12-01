@@ -220,7 +220,11 @@ int ist30xx_write_buf(struct i2c_client *client, u32 cmd, u32 *buf, u16 len)
 	int ret;
 	struct i2c_msg msg;
 	u8 cmd_buf[IST30XX_ADDR_LEN];
-	u8 msg_buf[IST30XX_DATA_LEN * (len + 1)];
+	u8 *msg_buf;
+
+	msg_buf = kmalloc(IST30XX_DATA_LEN * ((size_t)len + 1), GFP_KERNEL);
+	if (!msg_buf)
+		return -ENOMEM;
 
 	put_unaligned_be32(cmd, cmd_buf);
 
@@ -240,6 +244,7 @@ int ist30xx_write_buf(struct i2c_client *client, u32 cmd, u32 *buf, u16 len)
 
 	ret = ist30xx_i2c_transfer(client->adapter, &msg, WRITE_CMD_MSG_LEN,
 				   cmd_buf);
+	kfree(msg_buf);
 	if (unlikely(ret != WRITE_CMD_MSG_LEN))
 		return -EIO;
 
