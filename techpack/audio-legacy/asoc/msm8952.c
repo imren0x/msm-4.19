@@ -3371,7 +3371,8 @@ static struct snd_soc_card *msm8952_populate_sndcard_dailinks(
                 }
             }
         }
-    } else if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_TIFFANY) {
+    } else if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_TIFFANY ||
+               xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_SAKURA) {
         for (i = 0; i < len1; i++) {
             switch (msm8952_dai[i].id) {
             case MSM_BACKEND_DAI_QUINARY_MI2S_TX:
