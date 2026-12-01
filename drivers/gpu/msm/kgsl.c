@@ -3537,7 +3537,9 @@ long kgsl_ioctl_gpuobj_sync(struct kgsl_device_private *dev_priv,
 	int i;
 	void __user *ptr;
 
-	if (param->count == 0 || param->count > 128)
+	if (param->count == 0 || param->count > 128 || param->obj_len == 0 ||
+	    param->objs > U64_MAX -
+		    (uint64_t)param->count * param->obj_len)
 		return -EINVAL;
 
 	objs = kcalloc(param->count, sizeof(*objs), GFP_KERNEL);
@@ -3558,10 +3560,11 @@ long kgsl_ioctl_gpuobj_sync(struct kgsl_device_private *dev_priv,
 		if (ret)
 			goto out;
 
+		ptr += param->obj_len;
 		entries[i] = kgsl_sharedmem_find_id(private, objs[i].id);
 
 		/* Not finding the ID is not a fatal failure - just skip it */
-		if (entries[i] == NULL)
+		if (!entries[i])
 			continue;
 
 		if (!(objs[i].op & KGSL_GPUMEM_CACHE_RANGE))
@@ -3573,17 +3576,20 @@ long kgsl_ioctl_gpuobj_sync(struct kgsl_device_private *dev_priv,
 			trace_kgsl_mem_sync_full_cache(i, size);
 			goto out;
 		}
-
-		ptr += sizeof(*objs);
 	}
 
-	for (i = 0; !ret && i < param->count; i++)
+	for (i = 0; !ret && i < param->count; i++) {
+		if (!entries[i])
+			continue;
 		ret = _kgsl_gpumem_sync_cache(entries[i],
 			objs[i].offset, objs[i].length, objs[i].op);
+	}
 
 out:
-	for (i = 0; i < param->count; i++)
-		kgsl_mem_entry_put(entries[i]);
+	for (i = 0; i < param->count; i++) {
+		if (entries[i])
+			kgsl_mem_entry_put(entries[i]);
+	}
 
 	kfree(entries);
 	kfree(objs);
