@@ -481,7 +481,7 @@ int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
     if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_VINCE) {
 		struct NVT_CSOT_ESD *nvt_csot_esd_status = get_nvt_csot_esd_status();
-        if ((!synaptics_gesture_func_on) || (!synaptics_gesture_func_on_lansi)) {
+        if (!synaptics_gesture_func_on) {
 			if (nvt_csot_esd_status->nova_csot_panel && nvt_csot_esd_status->ESD_TE_status){
 				ret = nova_esd_recovery(pdata);
 			} else {
