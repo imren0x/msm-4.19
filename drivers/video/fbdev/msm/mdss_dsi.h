@@ -245,7 +245,6 @@ extern struct mdss_dsi_ctrl_pdata *ctrl_list[];
 
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 extern bool synaptics_gesture_func_on;
-extern bool synaptics_gesture_func_on_lansi;
 #endif
 
 enum {
