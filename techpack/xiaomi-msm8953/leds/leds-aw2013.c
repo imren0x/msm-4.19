@@ -50,9 +50,12 @@
 #define MAX_HOLD_TIME_MS		5
 #define MAX_FALL_TIME_MS		7
 #define MAX_OFF_TIME_MS			5
+#define AW2013_I2C_ADDR_MIN		0x03
+#define AW2013_I2C_ADDR_MAX		0x77
 
 struct aw2013_led {
 	struct i2c_client *client;
+	u16 addr;
 	struct led_classdev cdev;
 	struct aw2013_platform_data *pdata;
 	struct work_struct brightness_work;
@@ -66,18 +69,25 @@ struct aw2013_led {
 
 static int aw2013_write(struct aw2013_led *led, u8 reg, u8 val)
 {
-	return i2c_smbus_write_byte_data(led->client, reg, val);
+	union i2c_smbus_data data = { .byte = val };
+
+	return i2c_smbus_xfer(led->client->adapter, led->addr,
+			      led->client->flags, I2C_SMBUS_WRITE, reg,
+			      I2C_SMBUS_BYTE_DATA, &data);
 }
 
 static int aw2013_read(struct aw2013_led *led, u8 reg, u8 *val)
 {
+	union i2c_smbus_data data;
 	s32 ret;
 
-	ret = i2c_smbus_read_byte_data(led->client, reg);
+	ret = i2c_smbus_xfer(led->client->adapter, led->addr,
+			     led->client->flags, I2C_SMBUS_READ, reg,
+			     I2C_SMBUS_BYTE_DATA, &data);
 	if (ret < 0)
 		return ret;
 
-	*val = ret;
+	*val = data.byte;
 	return 0;
 }
 
@@ -383,14 +393,21 @@ static struct attribute_group aw2013_led_attr_group = {
 static int aw_2013_check_chipid(struct aw2013_led *led)
 {
 	u8 val;
+	int ret;
 
-	aw2013_write(led, AW_REG_RESET, AW_LED_RESET_MASK);
+	ret = aw2013_write(led, AW_REG_RESET, AW_LED_RESET_MASK);
+	if (ret < 0)
+		return ret;
+
 	usleep_range(AW_LED_RESET_DELAY, AW_LED_RESET_DELAY);
-	aw2013_read(led, AW_REG_RESET, &val);
+	ret = aw2013_read(led, AW_REG_RESET, &val);
+	if (ret < 0)
+		return ret;
+
 	if (val == AW2013_CHIPID)
 		return 0;
-	else
-		return -EINVAL;
+
+	return -ENODEV;
 }
 
 static int aw2013_led_err_handle(struct aw2013_led *led_array,
@@ -423,6 +440,7 @@ static int aw2013_led_parse_child_node(struct aw2013_led *led_array,
 	for_each_child_of_node(node, temp) {
 		led = &led_array[parsed_leds];
 		led->client = led_array->client;
+		led->addr = led_array->addr;
 
 		pdata = devm_kzalloc(&led->client->dev,
 				sizeof(struct aw2013_platform_data),
@@ -546,6 +564,7 @@ static int aw2013_led_probe(struct i2c_client *client,
 {
 	struct aw2013_led *led_array;
 	struct device_node *node;
+	u32 alternate_addr;
 	int ret, num_leds = 0;
 
 	node = client->dev.of_node;
@@ -564,6 +583,7 @@ static int aw2013_led_probe(struct i2c_client *client,
 		return -ENOMEM;
 	}
 	led_array->client = client;
+	led_array->addr = client->addr;
 	led_array->num_leds = num_leds;
 
 	mutex_init(&led_array->lock);
@@ -575,6 +595,30 @@ static int aw2013_led_probe(struct i2c_client *client,
 	}
 
 	ret = aw_2013_check_chipid(led_array);
+	if (ret) {
+		int primary_ret = ret;
+
+		ret = of_property_read_u32(node, "awinic,alternate-i2c-addr",
+					   &alternate_addr);
+		if (ret)
+			goto free_led_arry;
+
+		if (alternate_addr < AW2013_I2C_ADDR_MIN ||
+		    alternate_addr > AW2013_I2C_ADDR_MAX ||
+		    alternate_addr == led_array->addr) {
+			ret = -EINVAL;
+			dev_err(&client->dev,
+				"Invalid alternate I2C address: 0x%x\n",
+				alternate_addr);
+			goto free_led_arry;
+		}
+
+		led_array->addr = alternate_addr;
+		ret = aw_2013_check_chipid(led_array);
+		if (ret)
+			ret = primary_ret;
+	}
+
 	if (ret) {
 		dev_err(&client->dev, "Check chip id error\n");
 		goto free_led_arry;
