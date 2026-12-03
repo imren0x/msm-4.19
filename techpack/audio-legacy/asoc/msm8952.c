@@ -419,10 +419,13 @@ static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 	int pa_mode = EXT_PA_MODE;
 #endif
-	int mach = xiaomi_msm8953_mach_get();
-	int is_mido = (mach == XIAOMI_MSM8953_MACH_MIDO);
+	bool is_mido = false;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+	is_mido = xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO;
+#endif
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
-	int is_tiffany = (mach == XIAOMI_MSM8953_MACH_TIFFANY);
+	bool is_tiffany = xiaomi_msm8953_mach_get() ==
+		XIAOMI_MSM8953_MACH_TIFFANY;
 #endif
 
 	if (!gpio_is_valid(pdata->spk_ext_pa_gpio)) {

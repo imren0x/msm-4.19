@@ -2648,7 +2648,10 @@ static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
 	int prev_therm_lvl;
 	int thermal_icl_ma;
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	unsigned int	hvdcp_thermal_mitigation[7] = {2500, 2500, 1500, 1000, 1000, 500, 0};
+#endif
 
 	if (!chip->thermal_mitigation) {
 		dev_err(chip->dev, "Thermal mitigation not supported\n");
@@ -2702,30 +2705,43 @@ static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
         if (rc < 0)
             pr_err("Couldn't disable DC thermal ICL vote rc=%d\n",
                 rc);
-    } else {
-        int mach = xiaomi_msm8953_mach_get();
-        int is_tiffany_or_vince = (mach == XIAOMI_MSM8953_MACH_TIFFANY || 
-                                   mach == XIAOMI_MSM8953_MACH_VINCE);
+	} else {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		enum xiaomi_msm8953_mach_types mach =
+			xiaomi_msm8953_mach_get();
+		bool use_hvdcp_thermal = false;
 
-        if (is_tiffany_or_vince && 
-            (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP || 
-             chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)) {
-            
-            thermal_icl_ma = (int)hvdcp_thermal_mitigation[chip->therm_lvl_sel];
-        } else {
-            thermal_icl_ma = (int)chip->thermal_mitigation[chip->therm_lvl_sel];
-        }
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+		use_hvdcp_thermal |= mach == XIAOMI_MSM8953_MACH_TIFFANY;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		use_hvdcp_thermal |= mach == XIAOMI_MSM8953_MACH_VINCE;
+#endif
+		if (use_hvdcp_thermal &&
+		    (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+		     chip->usb_supply_type == POWER_SUPPLY_TYPE_USB_HVDCP_3)) {
+			thermal_icl_ma =
+				(int)hvdcp_thermal_mitigation[chip->therm_lvl_sel];
+		} else {
+			thermal_icl_ma =
+				(int)chip->thermal_mitigation[chip->therm_lvl_sel];
+		}
+#else
+		thermal_icl_ma =
+			(int)chip->thermal_mitigation[chip->therm_lvl_sel];
+#endif
 
-        rc = vote(chip->usb_icl_votable, THERMAL_ICL_VOTER, true,
-                    thermal_icl_ma);
-        if (rc < 0)
-            pr_err("Couldn't vote for USB thermal ICL rc=%d\n", rc);
+		rc = vote(chip->usb_icl_votable, THERMAL_ICL_VOTER,
+			  true, thermal_icl_ma);
+		if (rc < 0)
+			pr_err("Couldn't vote for USB thermal ICL rc=%d\n", rc);
 
-        rc = vote(chip->dc_icl_votable, THERMAL_ICL_VOTER, true,
-                    thermal_icl_ma);
-        if (rc < 0)
-            pr_err("Couldn't vote for DC thermal ICL rc=%d\n", rc);
-    }
+		rc = vote(chip->dc_icl_votable, THERMAL_ICL_VOTER,
+			  true, thermal_icl_ma);
+		if (rc < 0)
+			pr_err("Couldn't vote for DC thermal ICL rc=%d\n", rc);
+	}
 
 	if (prev_therm_lvl == chip->thermal_levels - 1) {
 		/*
@@ -6126,14 +6142,26 @@ static int smbchg_dc_is_writeable(struct power_supply *psy,
 #define BAT_TERM_MISSING_BIT	BIT(7)
 static bool smbchg_has_thermal_float_voltage_comp(void)
 {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	switch (xiaomi_msm8953_mach_get()) {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 	case XIAOMI_MSM8953_MACH_MIDO:
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
 	case XIAOMI_MSM8953_MACH_SAKURA:
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	case XIAOMI_MSM8953_MACH_VINCE:
+#endif
 		return true;
 	default:
 		return false;
 	}
+#else
+	return false;
+#endif
 }
 
 static irqreturn_t batt_hot_handler(int irq, void *_chip)
@@ -7258,6 +7286,7 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 				rc);
 	}
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO) {
 		u8 reg = 0;
 
@@ -7274,6 +7303,7 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 				rc);
 		}
 	}
+#endif
 
 	if (chip->otg_pinctrl) {
 		/* configure OTG enable to pin control active low */
@@ -8011,7 +8041,6 @@ static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
 static int smbchg_probe(struct platform_device *pdev)
 {
 	int rc;
-	enum xiaomi_msm8953_mach_types mach = xiaomi_msm8953_mach_get();
 	struct smbchg_chip *chip;
 	struct power_supply *typec_psy = NULL;
 	const char *typec_psy_name;
@@ -8019,12 +8048,28 @@ static int smbchg_probe(struct platform_device *pdev)
 	struct power_supply_config batt_psy_cfg = {};
 	struct power_supply_config dc_psy_cfg = {};
 
-	if (mach == XIAOMI_MSM8953_MACH_VINCE ||
-	    mach == XIAOMI_MSM8953_MACH_TIFFANY) {
-		smbchg_default_hvdcp_icl_ma = 2500;
-	} else {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+	{
+		enum xiaomi_msm8953_mach_types mach =
+			xiaomi_msm8953_mach_get();
+		bool high_default_hvdcp_icl = false;
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		high_default_hvdcp_icl |=
+			mach == XIAOMI_MSM8953_MACH_VINCE;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+		high_default_hvdcp_icl |=
+			mach == XIAOMI_MSM8953_MACH_TIFFANY;
+#endif
 		smbchg_default_hvdcp_icl_ma = 1800;
+		if (high_default_hvdcp_icl)
+			smbchg_default_hvdcp_icl_ma = 2500;
 	}
+#else
+	smbchg_default_hvdcp_icl_ma = 1800;
+#endif
 
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,external-typec")) {
 		/* read the type power supply name */
@@ -8198,10 +8243,24 @@ static int smbchg_probe(struct platform_device *pdev)
 	 * With it enabled, the PMIC forces QC chargers to 9V and the input drops
 	 * out and comes back every few seconds. Charge them as 5V DCPs.
 	 */
-	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO ||
-	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_YSL ||
-	    xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_SAKURA)
-		chip->hvdcp_not_supported = true;
+	{
+		bool disable_hvdcp = false;
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+		disable_hvdcp |= xiaomi_msm8953_mach_get() ==
+			XIAOMI_MSM8953_MACH_MIDO;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_YSL)
+		disable_hvdcp |= xiaomi_msm8953_mach_get() ==
+			XIAOMI_MSM8953_MACH_YSL;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
+		disable_hvdcp |= xiaomi_msm8953_mach_get() ==
+			XIAOMI_MSM8953_MACH_SAKURA;
+#endif
+		if (disable_hvdcp)
+			chip->hvdcp_not_supported = true;
+	}
 #endif
 
 	rc = smb_parse_dt(chip);

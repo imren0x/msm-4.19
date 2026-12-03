@@ -8025,7 +8025,26 @@ static int fg_common_hw_init(struct fg_chip *chip)
 	int rc;
 	int resume_soc_raw;
 	u8 val;
+	bool use_default_delta_soc = false;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
 	enum xiaomi_msm8953_mach_types mach = xiaomi_msm8953_mach_get();
+#endif
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+	use_default_delta_soc |= mach == XIAOMI_MSM8953_MACH_MIDO;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
+	use_default_delta_soc |= mach == XIAOMI_MSM8953_MACH_SAKURA;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+	use_default_delta_soc |= mach == XIAOMI_MSM8953_MACH_VINCE;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+	use_default_delta_soc |= mach == XIAOMI_MSM8953_MACH_TIFFANY;
+#endif
 
 	update_iterm(chip);
 	update_cutoff_voltage(chip);
@@ -8054,10 +8073,7 @@ static int fg_common_hw_init(struct fg_chip *chip)
 	}
 
 	rc = fg_mem_masked_write(chip, settings[FG_MEM_DELTA_SOC].address, 0xFF,
-		(mach == XIAOMI_MSM8953_MACH_MIDO ||
-		 mach == XIAOMI_MSM8953_MACH_SAKURA ||
-		 mach == XIAOMI_MSM8953_MACH_VINCE ||
-		 mach == XIAOMI_MSM8953_MACH_TIFFANY) ? 1 : settings[FG_MEM_DELTA_SOC].value,
+		use_default_delta_soc ? 1 : settings[FG_MEM_DELTA_SOC].value,
 		settings[FG_MEM_DELTA_SOC].offset);
 	
 	if (rc) {
@@ -9213,35 +9229,68 @@ static struct platform_driver fg_driver = {
 static int __init fg_init(void)
 {
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8953)
-	enum xiaomi_msm8953_mach_types mach = xiaomi_msm8953_mach_get();
+	fg_sram_update_period_ms = 3000;
+#endif
 
-	if (mach == XIAOMI_MSM8953_MACH_YSL) {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_YSL)
+	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_YSL)
 		fg_sram_update_period_ms = 30000 / 3;
-	} else {
-		fg_sram_update_period_ms = 3000;
-	}
+#endif
 
-	if (mach == XIAOMI_MSM8953_MACH_VINCE ||
-	    mach == XIAOMI_MSM8953_MACH_SAKURA ||
-	    mach == XIAOMI_MSM8953_MACH_TIFFANY) {
-		
-		settings[FG_MEM_SOFT_COLD].value = 150;
-		settings[FG_MEM_SOFT_HOT].value = 450;
-		settings[FG_MEM_HARD_COLD].value = 0;
-		
-		if (mach == XIAOMI_MSM8953_MACH_VINCE) {
-			settings[FG_MEM_HARD_HOT].value = 550;
-		} else {
-			settings[FG_MEM_HARD_HOT].value = 450;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+	{
+		enum xiaomi_msm8953_mach_types mach =
+			xiaomi_msm8953_mach_get();
+		bool update_temp_limits = false;
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		update_temp_limits |= mach == XIAOMI_MSM8953_MACH_VINCE;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
+		update_temp_limits |= mach == XIAOMI_MSM8953_MACH_SAKURA;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+		update_temp_limits |= mach == XIAOMI_MSM8953_MACH_TIFFANY;
+#endif
+		if (update_temp_limits) {
+			settings[FG_MEM_SOFT_COLD].value = 150;
+			settings[FG_MEM_SOFT_HOT].value = 450;
+			settings[FG_MEM_HARD_COLD].value = 0;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+			if (mach == XIAOMI_MSM8953_MACH_VINCE)
+				settings[FG_MEM_HARD_HOT].value = 550;
+			else
+#endif
+				settings[FG_MEM_HARD_HOT].value = 450;
 		}
 	}
+#endif
 
-	if (mach == XIAOMI_MSM8953_MACH_VINCE ||
-	    mach == XIAOMI_MSM8953_MACH_SAKURA ||
-	    mach == XIAOMI_MSM8953_MACH_TIFFANY ||
-	    mach == XIAOMI_MSM8953_MACH_MIDO) {
-		
-		settings[FG_MEM_VBAT_EST_DIFF].value = 200;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY) || \
+	IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+	{
+		enum xiaomi_msm8953_mach_types mach =
+			xiaomi_msm8953_mach_get();
+		bool update_vbat_est_diff = false;
+
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		update_vbat_est_diff |= mach == XIAOMI_MSM8953_MACH_VINCE;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_SAKURA)
+		update_vbat_est_diff |= mach == XIAOMI_MSM8953_MACH_SAKURA;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+		update_vbat_est_diff |= mach == XIAOMI_MSM8953_MACH_TIFFANY;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
+		update_vbat_est_diff |= mach == XIAOMI_MSM8953_MACH_MIDO;
+#endif
+		if (update_vbat_est_diff)
+			settings[FG_MEM_VBAT_EST_DIFF].value = 200;
 	}
 #endif
 	return platform_driver_register(&fg_driver);
