@@ -26,7 +26,6 @@
 
 #include "../common/sdhc.dtsi"
 #include "../common/pinctrl.dtsi"
-#include "regulator.dtsi"
 #include "display.dtsi"
 #include "touchscreen.dtsi"
 #include "camera.dtsi"
