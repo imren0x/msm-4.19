@@ -14,22 +14,7 @@
 
 &led_aw2013 {
 	status = "okay";
-};
-
-&i2c_2 {
-	status = "okay";
-
-	led_aw2013: aw2013@46 { /*blink */
-		compatible = "awinic,aw2013-mi8953";
-		reg = <0x46>;
-			
-		vdd-supply = <&pm8953_l10>;
-		vcc-supply = <&pm8953_l5>;
-
-		status = "okay";
-
-		AW2013_LED(red, 0)
-	};
+	awinic,alternate-i2c-addr = <0x46>
 };
 
 &soc {
