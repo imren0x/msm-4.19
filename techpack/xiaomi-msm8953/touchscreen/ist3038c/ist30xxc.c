@@ -73,7 +73,9 @@ int ist30xx_key_x[] = KEY_COORD_X;
 #endif
 
 struct ist30xx_data *ts_data;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 extern int set_usb_charge_mode_par;
+#endif
 int ist30xx_log_level = IST30XX_LOG_LEVEL;
 
 static bool disable_keys_function = false;
@@ -2188,7 +2190,9 @@ static int ist30xx_probe(struct i2c_client *client,
 				&data->chip_id);
 		data->chip_id &= 0xFFFF;
 		if (unlikely(ret == 0)) {
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 			set_usb_charge_mode_par = 1;
+#endif
 			if ((data->chip_id == IST30XX_CHIP_ID) ||
 					(data->chip_id == IST30XXC_DEFAULT_CHIP_ID) ||
 					(data->chip_id == IST3048C_DEFAULT_CHIP_ID)) {
