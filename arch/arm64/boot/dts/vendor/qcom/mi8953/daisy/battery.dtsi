@@ -7,10 +7,10 @@
 / {
 	qrd_batterydata: qcom,battery-data {
 		qcom,batt-id-range-pct = <10>;
-		#include "battery/Sakura-FMT-4v4-4000mah-41kohm.dtsi"
-		#include "battery/Sakura-GY-4000mah-51kohm.dtsi"
-		#include "battery/Sakura-XWD-4000mah-78kohm.dtsi"
-		#include "battery/Sakura-Default-4000mah-41kohm.dtsi"
+		#include "../common/batterydata/Sakura-FMT-4v4-4000mah-41kohm.dtsi"
+		#include "../common/batterydata/Sakura-GY-4000mah-51kohm.dtsi"
+		#include "../common/batterydata/Sakura-XWD-4000mah-78kohm.dtsi"
+		#include "../common/batterydata/Sakura-Default-4000mah-41kohm.dtsi"
 		/delete-node/ qcom,qrd_msm8937_sku1_2920mah;
 	};
 };
