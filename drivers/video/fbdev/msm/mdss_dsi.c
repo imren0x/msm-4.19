@@ -547,7 +547,10 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 {
     int ret = 0;
     struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
+	bool enable_vregs = true;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
     bool is_vince = false;
+#endif
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
     bool is_tiffany = false;
 #endif
@@ -570,39 +573,32 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 #endif
 
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
-    if (is_tiffany) {
-        if (!acc_vreg) {
-            ret = msm_mdss_enable_vreg(
-                ctrl_pdata->panel_power_data.vreg_config,
-                ctrl_pdata->panel_power_data.num_vreg, 1);
-            if (ret) {
-                pr_err("%s: failed to enable vregs for %s\n",
-                    __func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
-                return ret;
-            }
-            acc_vreg++;
-        }
-    } else
+	if (is_tiffany && acc_vreg)
+		enable_vregs = false;
 #endif
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
-    if (!is_vince || !vspn_power_state) {
+	if (is_vince && vspn_power_state)
+		enable_vregs = false;
 #endif
-        ret = msm_mdss_enable_vreg(
-            ctrl_pdata->panel_power_data.vreg_config,
-            ctrl_pdata->panel_power_data.num_vreg, 1);
-        if (ret) {
-            pr_err("%s: failed to enable vregs for %s\n",
-                __func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
-            return ret;
-        }
+	if (enable_vregs) {
+		ret = msm_mdss_enable_vreg(
+			ctrl_pdata->panel_power_data.vreg_config,
+			ctrl_pdata->panel_power_data.num_vreg, 1);
+		if (ret) {
+			pr_err("%s: failed to enable vregs for %s\n",
+				__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
+			return ret;
+		}
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
-        if (is_vince) {
-            vspn_power_state = true;
-        }
-    }
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_TIFFANY)
+		if (is_tiffany)
+			acc_vreg++;
 #endif
-    }
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
+		if (is_vince)
+			vspn_power_state = true;
+#endif
+	}
 
     if (pdata->panel_info.cont_splash_enabled ||
         !pdata->panel_info.mipi.lp11_init) {
