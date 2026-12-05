@@ -14,7 +14,7 @@
 
 &led_aw2013 {
 	status = "okay";
-	awinic,alternate-i2c-addr = <0x46>
+	awinic,alternate-i2c-addr = <0x46>;
 };
 
 &soc {
