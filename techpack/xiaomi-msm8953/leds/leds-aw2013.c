@@ -18,6 +18,7 @@
 #include <linux/leds.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/power_supply.h>
 #include <linux/slab.h>
 #include <linux/regulator/consumer.h>
 #include <xiaomi-msm8953/leds_aw2013.h>
@@ -52,6 +53,7 @@
 #define MAX_OFF_TIME_MS			5
 #define AW2013_I2C_ADDR_MIN		0x03
 #define AW2013_I2C_ADDR_MAX		0x77
+#define AW2013_CHARGER_LED_ID		0
 
 struct aw2013_led {
 	struct i2c_client *client;
@@ -59,12 +61,16 @@ struct aw2013_led {
 	struct led_classdev cdev;
 	struct aw2013_platform_data *pdata;
 	struct work_struct brightness_work;
+	struct work_struct charger_work;
+	struct notifier_block psy_nb;
 	struct mutex lock;
 	struct regulator *vdd;
 	struct regulator *vcc;
 	int num_leds;
 	int id;
 	bool poweron;
+	bool charger_connected;
+	bool blink_requested;
 };
 
 static int aw2013_write(struct aw2013_led *led, u8 reg, u8 val)
@@ -210,32 +216,28 @@ reg_vdd_put:
 	return rc;
 }
 
-static void aw2013_brightness_work(struct work_struct *work)
+static void aw2013_apply_brightness_locked(struct aw2013_led *led,
+					   enum led_brightness brightness)
 {
-	struct aw2013_led *led = container_of(work, struct aw2013_led,
-					brightness_work);
 	u8 val;
-
-	mutex_lock(&led->pdata->led->lock);
 
 	/* enable regulators if they are disabled */
 	if (!led->pdata->led->poweron) {
 		if (aw2013_power_on(led->pdata->led, true)) {
 			dev_err(&led->pdata->led->client->dev, "power on failed");
-			mutex_unlock(&led->pdata->led->lock);
 			return;
 		}
 	}
 
-	if (led->cdev.brightness > 0) {
-		if (led->cdev.brightness > led->cdev.max_brightness)
-			led->cdev.brightness = led->cdev.max_brightness;
+	if (brightness > 0) {
+		if (brightness > led->cdev.max_brightness)
+			brightness = led->cdev.max_brightness;
 		aw2013_write(led, AW_REG_GLOBAL_CONTROL,
 			AW_LED_MOUDLE_ENABLE_MASK);
 		aw2013_write(led, AW_REG_LED_CONFIG_BASE + led->id,
 			led->pdata->max_current);
 		aw2013_write(led, AW_REG_LED_BRIGHTNESS_BASE + led->id,
-			led->cdev.brightness);
+			brightness);
 		aw2013_read(led, AW_REG_LED_ENABLE, &val);
 		aw2013_write(led, AW_REG_LED_ENABLE, val | (1 << led->id));
 	} else {
@@ -252,10 +254,26 @@ static void aw2013_brightness_work(struct work_struct *work)
 		if (aw2013_power_on(led->pdata->led, false)) {
 			dev_err(&led->pdata->led->client->dev,
 				"power off failed");
-			mutex_unlock(&led->pdata->led->lock);
 			return;
 		}
 	}
+}
+
+static void aw2013_brightness_work(struct work_struct *work)
+{
+	struct aw2013_led *led = container_of(work, struct aw2013_led,
+					brightness_work);
+	enum led_brightness brightness;
+
+	mutex_lock(&led->pdata->led->lock);
+	led->blink_requested = false;
+	if (led->cdev.brightness > led->cdev.max_brightness)
+		led->cdev.brightness = led->cdev.max_brightness;
+	brightness = led->cdev.brightness;
+	if (led->id == AW2013_CHARGER_LED_ID &&
+	    led->pdata->led->charger_connected)
+		brightness = led->cdev.max_brightness;
+	aw2013_apply_brightness_locked(led, brightness);
 
 	mutex_unlock(&led->pdata->led->lock);
 }
@@ -264,6 +282,14 @@ static void aw2013_led_blink_set(struct aw2013_led *led, unsigned long blinking)
 {
 	u8 val;
 
+	led->blink_requested = !!blinking;
+	led->cdev.brightness = blinking ? led->cdev.max_brightness : 0;
+	if (led->id == AW2013_CHARGER_LED_ID &&
+	    led->pdata->led->charger_connected) {
+		aw2013_apply_brightness_locked(led, led->cdev.max_brightness);
+		return;
+	}
+
 	/* enable regulators if they are disabled */
 	if (!led->pdata->led->poweron) {
 		if (aw2013_power_on(led->pdata->led, true)) {
@@ -271,8 +297,6 @@ static void aw2013_led_blink_set(struct aw2013_led *led, unsigned long blinking)
 			return;
 		}
 	}
-
-	led->cdev.brightness = blinking ? led->cdev.max_brightness : 0;
 
 	if (blinking > 0) {
 		aw2013_write(led, AW_REG_GLOBAL_CONTROL,
@@ -307,6 +331,61 @@ static void aw2013_led_blink_set(struct aw2013_led *led, unsigned long blinking)
 			return;
 		}
 	}
+}
+
+static void aw2013_charger_work(struct work_struct *work)
+{
+	struct aw2013_led *led_array = container_of(work, struct aw2013_led,
+						    charger_work);
+	struct aw2013_led *charger_led = NULL;
+	enum led_brightness brightness;
+	int i, supplied;
+
+	supplied = power_supply_is_system_supplied();
+	if (supplied < 0) {
+		dev_err(&led_array->client->dev,
+			"Unable to read external power status: %d\n", supplied);
+		return;
+	}
+
+	mutex_lock(&led_array->lock);
+	if (led_array->charger_connected == !!supplied)
+		goto unlock;
+
+	led_array->charger_connected = !!supplied;
+	for (i = 0; i < led_array->num_leds; i++) {
+		if (led_array[i].id == AW2013_CHARGER_LED_ID) {
+			charger_led = &led_array[i];
+			break;
+		}
+	}
+
+	if (charger_led) {
+		if (led_array->charger_connected) {
+			brightness = charger_led->cdev.max_brightness;
+		} else if (charger_led->blink_requested) {
+			aw2013_led_blink_set(charger_led, 1);
+			goto unlock;
+		} else {
+			brightness = charger_led->cdev.brightness;
+		}
+		aw2013_apply_brightness_locked(charger_led, brightness);
+	}
+
+unlock:
+	mutex_unlock(&led_array->lock);
+}
+
+static int aw2013_power_supply_changed(struct notifier_block *nb,
+				       unsigned long event, void *data)
+{
+	struct aw2013_led *led_array = container_of(nb, struct aw2013_led,
+						    psy_nb);
+
+	if (event == PSY_EVENT_PROP_CHANGED)
+		schedule_work(&led_array->charger_work);
+
+	return NOTIFY_OK;
 }
 
 static void aw2013_set_brightness(struct led_classdev *cdev,
@@ -587,6 +666,8 @@ static int aw2013_led_probe(struct i2c_client *client,
 	led_array->num_leds = num_leds;
 
 	mutex_init(&led_array->lock);
+	INIT_WORK(&led_array->charger_work, aw2013_charger_work);
+	led_array->psy_nb.notifier_call = aw2013_power_supply_changed;
 
 	ret = aw2013_power_init(led_array, true);
 	if (ret) {
@@ -631,6 +712,14 @@ static int aw2013_led_probe(struct i2c_client *client,
 	}
 
 	i2c_set_clientdata(client, led_array);
+	ret = power_supply_reg_notifier(&led_array->psy_nb);
+	if (ret) {
+		dev_err(&client->dev, "power supply notifier registration failed: %d\n",
+			ret);
+		aw2013_led_err_handle(led_array, num_leds);
+		goto free_led_arry;
+	}
+	schedule_work(&led_array->charger_work);
 
 	return 0;
 
@@ -646,6 +735,8 @@ static int aw2013_led_remove(struct i2c_client *client)
 	struct aw2013_led *led_array = i2c_get_clientdata(client);
 	int i, parsed_leds = led_array->num_leds;
 
+	power_supply_unreg_notifier(&led_array->psy_nb);
+	cancel_work_sync(&led_array->charger_work);
 	for (i = 0; i < parsed_leds; i++) {
 		sysfs_remove_group(&led_array[i].cdev.dev->kobj,
 				&aw2013_led_attr_group);
