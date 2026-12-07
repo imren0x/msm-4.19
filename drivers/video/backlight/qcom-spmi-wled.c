@@ -227,6 +227,7 @@ struct wled_flash_config {
 struct wled {
 	const char *name;
 	struct platform_device *pdev;
+	struct backlight_device *bl;
 	struct regmap *regmap;
 	struct pmic_revid_data *pmic_rev_id;
 	struct power_supply *bms_psy;
@@ -255,6 +256,7 @@ struct wled {
 	struct led_classdev flash_cdev;
 	struct led_classdev torch_cdev;
 	struct led_classdev switch_cdev;
+	struct led_classdev backlight_cdev;
 	struct wled_flash_config fparams;
 	struct wled_flash_config tparams;
 	spinlock_t flash_lock;
@@ -361,6 +363,21 @@ static int wled_get_brightness(struct backlight_device *bl)
 	struct wled *wled = bl_get_data(bl);
 
 	return wled->brightness;
+}
+
+static int wled_led_set_brightness(struct led_classdev *cdev,
+					enum led_brightness brightness)
+{
+	struct wled *wled = container_of(cdev, struct wled, backlight_cdev);
+
+	return backlight_device_set_brightness(wled->bl, brightness);
+}
+
+static enum led_brightness wled_led_get_brightness(struct led_classdev *cdev)
+{
+	struct wled *wled = container_of(cdev, struct wled, backlight_cdev);
+
+	return wled->bl->props.brightness;
 }
 
 static int wled_sync_toggle(struct wled *wled)
@@ -543,6 +560,12 @@ static int wled_update_status(struct backlight_device *bl)
 			}
 		}
 	} else {
+		rc = wled_set_brightness(wled, 0);
+		if (rc < 0) {
+			pr_err("wled failed to clear brightness rc:%d\n", rc);
+			goto unlock_mutex;
+		}
+
 		rc = wled_module_enable(wled, brightness);
 		if (rc < 0) {
 			pr_err("wled disable failed rc:%d\n", rc);
@@ -2413,7 +2436,7 @@ static int wled_probe(struct platform_device *pdev)
 
 	memset(&props, 0, sizeof(struct backlight_properties));
 	props.type = BACKLIGHT_RAW;
-	props.brightness = val;
+	props.brightness = wled->brightness;
 	props.max_brightness = wled->max_brightness;
 	bl = devm_backlight_device_register(&pdev->dev, wled->name,
 					    &pdev->dev, wled,
@@ -2423,6 +2446,20 @@ static int wled_probe(struct platform_device *pdev)
 		if (!rc)
 			rc = -ENODEV;
 		dev_err(&pdev->dev, "failed to register backlight rc:%d\n", rc);
+		return rc;
+	}
+
+	wled->bl = bl;
+	wled->backlight_cdev.name = "wled";
+	wled->backlight_cdev.default_trigger = "bkl-trigger";
+	wled->backlight_cdev.max_brightness = wled->max_brightness;
+	wled->backlight_cdev.brightness_set_blocking =
+		wled_led_set_brightness;
+	wled->backlight_cdev.brightness_get = wled_led_get_brightness;
+	rc = devm_led_classdev_register(&pdev->dev, &wled->backlight_cdev);
+	if (rc < 0) {
+		dev_err(&pdev->dev, "failed to register legacy WLED interface rc:%d\n",
+			rc);
 		return rc;
 	}
 
