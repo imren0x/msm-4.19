@@ -29,9 +29,3 @@
 		   "qcom,msm8953-qrd", "qcom,msm8953", "qcom,qrd", "xiaomi,vince";
 	qcom,board-id= <0x1000b 0x08>;
 };
-
-&wled {
-	qcom,fs-curr-ua = <20000>;
-	qcom,led-strings-list = [00 01];
-	qcom,ovp-mv = <29500>;
-};

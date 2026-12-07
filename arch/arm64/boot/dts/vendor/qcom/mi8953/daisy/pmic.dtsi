@@ -66,7 +66,7 @@
 	};
 	qcom,pmi8950@3 {
 		wled: qcom,leds@d800 {
-			qcom,led-strings-list = [00 01 02];
+			qcom,string-cfg= <3>;
 			qcom,en-cabc;
 		};
 		flash_led: qcom,leds@d300 {
