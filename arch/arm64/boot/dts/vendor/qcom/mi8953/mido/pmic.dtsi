@@ -86,10 +86,6 @@
 	status = "okay";
 };
 
-&wled {
-	/delete-property/ qcom,en-ext-pfet-sc-pro;
-};
-
 &soc {
 	pwm_ir {
     	compatible = "pwm-ir-mi8953";

@@ -65,10 +65,6 @@
 		};
 	};
 	qcom,pmi8950@3 {
-		wled: qcom,leds@d800 {
-			qcom,string-cfg= <3>;
-			qcom,en-cabc;
-		};
 		flash_led: qcom,leds@d300 {
 			pmi8950_flash0: qcom,flash_0 {
 				label = "flash";
