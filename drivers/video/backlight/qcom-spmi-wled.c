@@ -8,6 +8,7 @@
 
 #define pr_fmt(fmt)	"WLED: %s: " fmt, __func__
 
+#include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/ktime.h>
@@ -47,6 +48,11 @@
 #define  WLED_CTRL_MODULE_EN_SHIFT	7
 
 #define WLED_CTRL_FDBK_OP		0x48
+#define WLED_CTRL_BOOST_DUTY		0x4b
+#define  WLED_CTRL_BOOST_DUTY_MASK	0xfc
+#define  WLED_CTRL_BOOST_DUTY_STEP_NS	52
+#define  WLED_CTRL_BOOST_DUTY_MIN_NS	26
+#define  WLED_CTRL_BOOST_DUTY_MAX_NS	156
 
 #define WLED_CTRL_SWITCH_FREQ		0x4c
 #define  WLED_CTRL_SWITCH_FREQ_MASK	GENMASK(3, 0)
@@ -87,9 +93,26 @@
 #define  WLED_SINK_SYNC_LED4		BIT(3)
 #define  WLED_SINK_SYNC_CLEAR		0x00
 
+#define WLED_SINK_MOD			0x4a
+#define  WLED_SINK_MOD_FREQ_MASK	0x3f
+#define  WLED_SINK_MOD_FREQ_SHIFT	6
+#define  WLED_SINK_ACC_CLK_FREQ_MASK	0xe7
+#define  WLED_SINK_ACC_CLK_FREQ_SHIFT	3
+#define  WLED_SINK_PHASE_STAG_MASK	0xdf
+#define  WLED_SINK_PHASE_STAG_SHIFT	5
+#define  WLED_SINK_DIM_RES_MASK		0xfd
+#define  WLED_SINK_DIM_HYB_MASK		0xfb
+#define  WLED_SINK_DIM_HYB_SHIFT	2
+#define  WLED_SINK_DIM_ANA_MASK		0xfe
+#define WLED_SINK_HYB_THRES		0x4b
+#define  WLED_SINK_HYB_THRES_MASK	0xf8
+#define  WLED_SINK_HYB_THRES_MIN	78
+#define  WLED_SINK_HYB_THRES_MAX	10000
+
 #define WLED_SINK_MOD_EN_REG(n)		(0x50 + (n * 0x10))
 #define  WLED_SINK_REG_STR_MOD_MASK	BIT(7)
 #define  WLED_SINK_REG_STR_MOD_EN	BIT(7)
+#define  WLED_SINK_GATE_DRV		BIT(0)
 
 #define WLED_SINK_SYNC_DLY_REG(n)	(0x51 + (n * 0x10))
 #define  WLED_SINK_SYNC_DLY_MASK	GENMASK(2, 0)
@@ -102,6 +125,13 @@
 
 #define WLED_SINK_BRIGHT_LSB_REG(n)	(0x57 + (n * 0x10))
 #define WLED_SINK_BRIGHT_MSB_REG(n)	(0x58 + (n * 0x10))
+#define WLED_SINK_TEST5			0xe6
+
+enum wled_dim_mode {
+	WLED_DIM_ANALOG,
+	WLED_DIM_DIGITAL,
+	WLED_DIM_HYBRID,
+};
 
 /* WLED5 specific control registers */
 #define WLED5_CTRL_STATUS		0x07
@@ -212,10 +242,15 @@ struct wled_config {
 	int mod_sel;
 	int cabc_sel;
 	int sync_dly;
+	u32 boost_duty_ns;
+	u32 mod_freq_khz;
+	u32 hyb_thres;
+	enum wled_dim_mode dim_mode;
 	bool en_cabc;
 	bool disp_type_amoled;
 	bool ext_pfet_sc_pro_en;
 	bool auto_calib_enabled;
+	bool en_phase_stag;
 };
 
 struct wled_flash_config {
@@ -237,6 +272,8 @@ struct wled {
 	ktime_t start_ovp_fault_time;
 	u16 sink_addr;
 	u16 ctrl_addr;
+	u8 sink_cfg;
+	u32 sync_write_delay_us;
 	u16 auto_calibration_ovp_count;
 	u32 brightness;
 	u32 max_brightness;
@@ -390,6 +427,10 @@ static int wled_sync_toggle(struct wled *wled)
 	if (rc < 0)
 		return rc;
 
+	if (wled->sync_write_delay_us)
+		usleep_range(wled->sync_write_delay_us,
+				wled->sync_write_delay_us + 1);
+
 	return regmap_update_bits(wled->regmap,
 			wled->sink_addr + WLED_SINK_SYNC,
 			WLED_SINK_SYNC_MASK, WLED_SINK_SYNC_MASK);
@@ -528,6 +569,19 @@ static int wled_update_status(struct backlight_device *bl)
 
 	mutex_lock(&wled->lock);
 	if (brightness) {
+		if (is_wled4(wled)) {
+			rc = regmap_update_bits(wled->regmap,
+					wled->sink_addr +
+					WLED_SINK_CURR_SINK_EN,
+					WLED_SINK_CURR_SINK_MASK,
+					wled->sink_cfg);
+			if (rc < 0) {
+				pr_err("wled failed to enable current sinks rc:%d\n",
+					rc);
+				goto unlock_mutex;
+			}
+		}
+
 		rc = wled_set_brightness(wled, brightness);
 		if (rc < 0) {
 			pr_err("wled failed to set brightness rc:%d\n", rc);
@@ -570,6 +624,18 @@ static int wled_update_status(struct backlight_device *bl)
 		if (rc < 0) {
 			pr_err("wled disable failed rc:%d\n", rc);
 			goto unlock_mutex;
+		}
+
+		if (is_wled4(wled)) {
+			rc = regmap_update_bits(wled->regmap,
+					wled->sink_addr +
+					WLED_SINK_CURR_SINK_EN,
+					WLED_SINK_CURR_SINK_MASK, 0);
+			if (rc < 0) {
+				pr_err("wled failed to disable current sinks rc:%d\n",
+					rc);
+				goto unlock_mutex;
+			}
 		}
 	}
 
@@ -1253,6 +1319,77 @@ static int wled5_setup(struct wled *wled)
 	return 0;
 }
 
+static int wled4_configure_dimming(struct wled *wled)
+{
+	int rc;
+	u32 val, freq_code, threshold_code;
+	u8 reg, test5;
+
+	if (wled->cfg.mod_freq_khz <= 1200)
+		freq_code = 3;
+	else if (wled->cfg.mod_freq_khz <= 2400)
+		freq_code = 2;
+	else if (wled->cfg.mod_freq_khz <= 9600)
+		freq_code = 1;
+	else if (wled->cfg.mod_freq_khz <= 19200)
+		freq_code = 0;
+	else
+		freq_code = 1;
+
+	rc = regmap_read(wled->regmap, wled->sink_addr + WLED_SINK_MOD,
+			&val);
+	if (rc < 0)
+		return rc;
+
+	reg = val & WLED_SINK_MOD_FREQ_MASK;
+	reg |= freq_code << WLED_SINK_MOD_FREQ_SHIFT;
+	reg &= WLED_SINK_ACC_CLK_FREQ_MASK;
+	reg |= freq_code << WLED_SINK_ACC_CLK_FREQ_SHIFT;
+	reg &= WLED_SINK_PHASE_STAG_MASK;
+	reg |= wled->cfg.en_phase_stag << WLED_SINK_PHASE_STAG_SHIFT;
+	reg &= WLED_SINK_DIM_RES_MASK;
+
+	if (wled->cfg.dim_mode == WLED_DIM_HYBRID) {
+		reg &= WLED_SINK_DIM_HYB_MASK;
+		reg |= 1 << WLED_SINK_DIM_HYB_SHIFT;
+	} else {
+		reg &= WLED_SINK_DIM_HYB_MASK;
+		reg &= WLED_SINK_DIM_ANA_MASK;
+		reg |= wled->cfg.dim_mode;
+	}
+
+	rc = regmap_write(wled->regmap, wled->sink_addr + WLED_SINK_MOD,
+			reg);
+	if (rc < 0)
+		return rc;
+
+	if (wled->cfg.dim_mode == WLED_DIM_HYBRID) {
+		u32 threshold = clamp_val(wled->cfg.hyb_thres,
+				WLED_SINK_HYB_THRES_MIN,
+				WLED_SINK_HYB_THRES_MAX);
+
+		threshold_code = fls(threshold / WLED_SINK_HYB_THRES_MIN) - 1;
+		rc = regmap_update_bits(wled->regmap,
+				wled->sink_addr + WLED_SINK_HYB_THRES,
+				WLED_SINK_HYB_THRES_MASK, threshold_code);
+		if (rc < 0)
+			return rc;
+	}
+
+	test5 = wled->cfg.dim_mode == WLED_DIM_DIGITAL ? 0x1e : 0x14;
+	if (wled->cfg.dim_mode != WLED_DIM_DIGITAL &&
+			wled->pmic_rev_id->pmic_subtype == PM660L_SUBTYPE)
+		test5 |= BIT(3);
+
+	rc = regmap_write(wled->regmap, wled->sink_addr +
+			WLED_CTRL_SEC_ACCESS, WLED_CTRL_SEC_UNLOCK);
+	if (rc < 0)
+		return rc;
+
+	return regmap_write(wled->regmap,
+			wled->sink_addr + WLED_SINK_TEST5, test5);
+}
+
 static int wled4_setup(struct wled *wled)
 {
 	int rc, temp, i;
@@ -1278,6 +1415,20 @@ static int wled4_setup(struct wled *wled)
 	if (rc < 0)
 		return rc;
 
+	wled->cfg.boost_duty_ns = clamp_val(wled->cfg.boost_duty_ns,
+			WLED_CTRL_BOOST_DUTY_MIN_NS,
+			WLED_CTRL_BOOST_DUTY_MAX_NS);
+	rc = regmap_read(wled->regmap,
+			wled->ctrl_addr + WLED_CTRL_BOOST_DUTY, &val);
+	if (rc < 0)
+		return rc;
+	temp = val & WLED_CTRL_BOOST_DUTY_MASK;
+	temp |= wled->cfg.boost_duty_ns / WLED_CTRL_BOOST_DUTY_STEP_NS;
+	rc = regmap_write(wled->regmap,
+			wled->ctrl_addr + WLED_CTRL_BOOST_DUTY, temp);
+	if (rc < 0)
+		return rc;
+
 	/* Configure auto PFM mode for LCD mode only */
 	if (is_wled4(wled) && !wled->cfg.disp_type_amoled) {
 		u8 reg = WLED_CTRL_LCD_AUTO_PFM_DFLT_THRESH;
@@ -1294,6 +1445,10 @@ static int wled4_setup(struct wled *wled)
 			return rc;
 	}
 
+	rc = wled4_configure_dimming(wled);
+	if (rc < 0)
+		return rc;
+
 	/* Per sink/string configuration */
 	for (i = 0; (string_cfg >> i) != 0; i++) {
 		if (string_cfg & BIT(i)) {
@@ -1303,6 +1458,13 @@ static int wled4_setup(struct wled *wled)
 			rc = regmap_update_bits(wled->regmap, addr,
 					WLED_SINK_REG_STR_MOD_MASK,
 					WLED_SINK_REG_STR_MOD_EN);
+			if (rc < 0)
+				return rc;
+
+			rc = regmap_update_bits(wled->regmap, addr,
+					WLED_SINK_GATE_DRV,
+					wled->cfg.dim_mode == WLED_DIM_HYBRID ?
+					0 : WLED_SINK_GATE_DRV);
 			if (rc < 0)
 				return rc;
 
@@ -1408,12 +1570,17 @@ static const struct wled_config wled4_config_defaults = {
 	.switch_freq = 11,
 	.sync_dly = 2,
 	.string_cfg = 0xf,
+	.boost_duty_ns = 104,
+	.mod_freq_khz = 9600,
+	.hyb_thres = 625,
+	.dim_mode = WLED_DIM_HYBRID,
 	.mod_sel = -EINVAL,
 	.cabc_sel = -EINVAL,
 	.en_cabc = 0,
 	.disp_type_amoled = 0,
 	.ext_pfet_sc_pro_en = 0,
 	.auto_calib_enabled = 0,
+	.en_phase_stag = 0,
 };
 
 static const struct wled_config wled5_config_defaults = {
@@ -1428,6 +1595,22 @@ static const struct wled_config wled5_config_defaults = {
 	.disp_type_amoled = 0,
 	.ext_pfet_sc_pro_en = 0,
 	.auto_calib_enabled = 0,
+};
+
+static const u32 wled_legacy_ilim_pmi8994[] = {
+	105, 385, 660, 980, 1150, 1420, 1700, 1980,
+};
+
+static const u32 wled_legacy_ilim_pmi8998[] = {
+	105, 280, 450, 620, 970, 1150, 1300, 1500,
+};
+
+static const u32 wled_legacy_ovp_pmi8994[] = {
+	31000, 29500, 19400, 17800,
+};
+
+static const u32 wled_legacy_ovp_pmi8998[] = {
+	31100, 29600, 19600, 18100,
 };
 
 struct wled_var_cfg {
@@ -2166,7 +2349,11 @@ static int wled_configure(struct wled *wled, struct device *dev)
 	struct device_node *revid_node;
 	const __be32 *prop_addr;
 	u32 val, c;
-	int rc, i, j, size;
+	u8 string_list[4];
+	const char *dim_mode;
+	const u32 *legacy_values;
+	u32 best_delta, delta;
+	int rc, i, j, size, count;
 	struct wled_u32_opts {
 		const char *name;
 		u32 *val_ptr;
@@ -2331,6 +2518,180 @@ static int wled_configure(struct wled *wled, struct device *dev)
 		*u32_opts[i].val_ptr = j;
 	}
 
+	if (is_wled4(wled)) {
+		if (!of_find_property(dev->of_node,
+					"qcom,boost-current-limit", NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,ilim-ma", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,ilim-ma", &val);
+			if (rc < 0)
+				return rc;
+			if (wled->pmic_rev_id->pmic_subtype == PMI8998_SUBTYPE ||
+					wled->pmic_rev_id->pmic_subtype ==
+					PM660L_SUBTYPE)
+				legacy_values = wled_legacy_ilim_pmi8998;
+			else
+				legacy_values = wled_legacy_ilim_pmi8994;
+			for (i = 0;
+					i < (int)ARRAY_SIZE(wled_legacy_ilim_pmi8994);
+					i++) {
+				if (val == legacy_values[i])
+					break;
+			}
+			if (i == (int)ARRAY_SIZE(wled_legacy_ilim_pmi8994))
+				return -EINVAL;
+
+			best_delta = U32_MAX;
+			for (i = 0;
+					i < (int)ARRAY_SIZE(wled4_boost_i_limit_values);
+					i++) {
+				delta = val > wled4_boost_i_limit_values[i] ?
+					val - wled4_boost_i_limit_values[i] :
+					wled4_boost_i_limit_values[i] - val;
+				if (delta < best_delta) {
+					best_delta = delta;
+					cfg->boost_i_limit = i;
+				}
+			}
+		}
+
+		if (!of_find_property(dev->of_node, "qcom,ovp", NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,ovp-mv", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,ovp-mv", &val);
+			if (rc < 0)
+				return rc;
+			if (wled->pmic_rev_id->pmic_subtype == PMI8998_SUBTYPE ||
+					wled->pmic_rev_id->pmic_subtype ==
+					PM660L_SUBTYPE)
+				legacy_values = wled_legacy_ovp_pmi8998;
+			else
+				legacy_values = wled_legacy_ovp_pmi8994;
+			for (i = 0;
+					i < (int)ARRAY_SIZE(wled_legacy_ovp_pmi8994);
+					i++) {
+				if (val == legacy_values[i])
+					break;
+			}
+			if (i == (int)ARRAY_SIZE(wled_legacy_ovp_pmi8994))
+				return -EINVAL;
+			cfg->ovp = i;
+		}
+
+		if (!of_find_property(dev->of_node, "qcom,switching-freq",
+					NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,switch-freq-khz", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,switch-freq-khz", &val);
+			if (rc < 0)
+				return rc;
+			cfg->switch_freq = val == 1600 ? 5 : 11;
+		}
+
+		if (of_find_property(dev->of_node, "qcom,boost-duty-ns",
+					NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,boost-duty-ns",
+					&cfg->boost_duty_ns);
+			if (rc < 0)
+				return rc;
+		}
+
+		if (!of_find_property(dev->of_node, "qcom,string-cfg", NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,led-strings-list", NULL)) {
+			count = of_property_count_elems_of_size(dev->of_node,
+					"qcom,led-strings-list",
+					sizeof(string_list[0]));
+			if (count <= 0 || count > (int)ARRAY_SIZE(string_list))
+				return -EINVAL;
+
+			rc = of_property_read_u8_array(dev->of_node,
+					"qcom,led-strings-list", string_list,
+					count);
+			if (rc < 0)
+				return rc;
+
+			cfg->string_cfg = 0;
+			for (i = 0; i < count; i++) {
+				if (string_list[i] >=
+						(*wled->version == WLED_PM660L ?
+						 3 : 4))
+					return -EINVAL;
+				cfg->string_cfg |= BIT(string_list[i]);
+			}
+		}
+
+		if (!of_find_property(dev->of_node, "qcom,fs-current-limit",
+					NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,fs-curr-ua", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,fs-curr-ua", &val);
+			if (rc < 0)
+				return rc;
+			cfg->fs_current = min(val, 30000U) / 2500;
+		}
+
+		if (!of_find_property(dev->of_node, "qcom,sync-dly", NULL) &&
+				of_find_property(dev->of_node,
+					"qcom,sync-dly-us", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,sync-dly-us", &val);
+			if (rc < 0)
+				return rc;
+			cfg->sync_dly = min(val, 1400U) / 200;
+		}
+
+		if (of_find_property(dev->of_node, "qcom,mod-freq-khz",
+					NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,mod-freq-khz",
+					&cfg->mod_freq_khz);
+			if (rc < 0)
+				return rc;
+		}
+
+		if (of_find_property(dev->of_node, "qcom,hyb-thres", NULL)) {
+			rc = of_property_read_u32(dev->of_node,
+					"qcom,hyb-thres", &cfg->hyb_thres);
+			if (rc < 0)
+				return rc;
+		}
+
+		if (of_find_property(dev->of_node, "qcom,dim-mode", NULL)) {
+			rc = of_property_read_string(dev->of_node,
+					"qcom,dim-mode", &dim_mode);
+			if (rc < 0)
+				return rc;
+			if (!strcmp(dim_mode, "analog"))
+				cfg->dim_mode = WLED_DIM_ANALOG;
+			else if (!strcmp(dim_mode, "digital"))
+				cfg->dim_mode = WLED_DIM_DIGITAL;
+			else if (!strcmp(dim_mode, "hybrid"))
+				cfg->dim_mode = WLED_DIM_HYBRID;
+			else
+				return -EINVAL;
+		}
+
+		cfg->en_phase_stag |= of_property_read_bool(dev->of_node,
+					"qcom,en-phase-stag");
+		cfg->ext_pfet_sc_pro_en |= of_property_read_bool(dev->of_node,
+					"qcom,en-ext-pfet-sc-pro");
+	}
+
+	if (of_find_property(dev->of_node,
+				"qcom,cons-sync-write-delay-us", NULL)) {
+		rc = of_property_read_u32(dev->of_node,
+				"qcom,cons-sync-write-delay-us",
+				&wled->sync_write_delay_us);
+		if (rc < 0)
+			return rc;
+	}
+
 	for (i = 0; i < ARRAY_SIZE(bool_opts); ++i) {
 		if (of_property_read_bool(dev->of_node, bool_opts[i].name))
 			*bool_opts[i].val_ptr = true;
@@ -2430,6 +2791,17 @@ static int wled_probe(struct platform_device *pdev)
 	if (rc < 0) {
 		dev_err(&pdev->dev, "wled setup failed rc:%d\n", rc);
 		return rc;
+	}
+
+	if (is_wled4(wled)) {
+		rc = regmap_read(wled->regmap, wled->sink_addr +
+				WLED_SINK_CURR_SINK_EN, &val);
+		if (rc < 0) {
+			dev_err(&pdev->dev, "failed to read WLED sink config rc:%d\n",
+				rc);
+			return rc;
+		}
+		wled->sink_cfg = val & WLED_SINK_CURR_SINK_MASK;
 	}
 
 	platform_set_drvdata(pdev, wled);

@@ -906,11 +906,7 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 
 	switch (ctrl_pdata->bklt_ctrl) {
 	case BL_WLED:
-#ifndef CONFIG_BACKLIGHT_QCOM_SPMI_WLED
 		led_trigger_event(bl_led_trigger, bl_level);
-#else
-		backlight_device_set_brightness(ctrl_pdata->raw_bd, bl_level);
-#endif
 		break;
 	case BL_PWM:
 		mdss_dsi_panel_bklt_pwm(ctrl_pdata, bl_level);
@@ -2479,22 +2475,6 @@ dynamic_bitclk:
 	pinfo->dynamic_bitclk = true;
 }
 
-#ifdef CONFIG_BACKLIGHT_QCOM_SPMI_WLED
-static int dsi_panel_wled_register(struct mdss_dsi_ctrl_pdata *ctrl_pdata)
-{
-	int rc = 0;
-	struct backlight_device *bd;
-
-	bd = backlight_device_get_by_type(BACKLIGHT_RAW);
-	if (!bd) {
-		pr_err("fail raw backlight register\n");
-		rc = -EINVAL;
-	}
-	ctrl_pdata->raw_bd = bd;
-	return rc;
-}
-#endif
-
 int mdss_panel_parse_bl_settings(struct device_node *np,
 			struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 {
@@ -2506,14 +2486,8 @@ int mdss_panel_parse_bl_settings(struct device_node *np,
 	data = of_get_property(np, "qcom,mdss-dsi-bl-pmic-control-type", NULL);
 	if (data) {
 		if (!strcmp(data, "bl_ctrl_wled")) {
-#ifndef CONFIG_BACKLIGHT_QCOM_SPMI_WLED
 			led_trigger_register_simple("bkl-trigger",
 				&bl_led_trigger);
-#else
-			rc = dsi_panel_wled_register(ctrl_pdata);
-			if (rc)
-				return rc;
-#endif
 			pr_debug("%s: SUCCESS-> WLED TRIGGER register\n",
 				__func__);
 			ctrl_pdata->bklt_ctrl = BL_WLED;
