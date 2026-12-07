@@ -453,10 +453,6 @@
 				<0xd900 0x100>,
 				<0xdc00 0x100>,
 				<0xde00 0x100>;
-			reg-names = "qpnp-wled-ctrl-base",
-					"qpnp-wled-sink-base",
-					"qpnp-wled-ibb-base",
-					"qpnp-wled-lab-base";
 			reg-names = "wled-ctrl-base",
 					"wled-sink-base";
 			interrupts = <0x3 0xd8 0x2 IRQ_TYPE_EDGE_RISING>;

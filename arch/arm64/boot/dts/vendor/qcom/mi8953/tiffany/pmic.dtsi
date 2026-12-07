@@ -69,8 +69,5 @@
 				qcom,qpnp-lab-init-lcd-voltage = <5700000>;
 			};
 		};
-		wled: qcom,leds@d800 {
-			qcom,en-cabc;
-		};
 	};
 };
