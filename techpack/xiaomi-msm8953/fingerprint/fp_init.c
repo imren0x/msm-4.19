@@ -28,10 +28,8 @@ __setup("androidboot.fpsensor=", xiaomi_ysl_fpsensor_setup);
 #endif
 
 extern int xiaomi_msm8953_fingerprint_fpc_mido_init(void);
-extern int xiaomi_msm8953_fingerprint_fpc_rosy_init(void);
 extern int xiaomi_msm8953_fingerprint_fpc_ysl_init(void);
 extern int xiaomi_msm8953_fingerprint_goodix_mido_init(void);
-extern int xiaomi_msm8953_fingerprint_goodix_rosy_init(void);
 extern int xiaomi_msm8953_fingerprint_goodix_vince_init(void);
 extern int xiaomi_msm8953_fingerprint_goodix_ysl_init(void);
 
@@ -60,14 +58,8 @@ static int __init xiaomi_msm8953_fingerprint_init(void)
 		mach == XIAOMI_MSM8953_MACH_MIDO)
 		xiaomi_msm8953_fingerprint_fpc_mido_init();
 	
-	if (mach == XIAOMI_MSM8953_MACH_ROSY)
-		xiaomi_msm8953_fingerprint_fpc_rosy_init();
-	
 	if (mach == XIAOMI_MSM8953_MACH_MIDO)
 		xiaomi_msm8953_fingerprint_goodix_mido_init();
-	
-	if (mach == XIAOMI_MSM8953_MACH_ROSY)
-		xiaomi_msm8953_fingerprint_goodix_rosy_init();
 	
 	if (mach == XIAOMI_MSM8953_MACH_VINCE)
 		xiaomi_msm8953_fingerprint_goodix_vince_init();
