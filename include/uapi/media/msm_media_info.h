@@ -1263,6 +1263,18 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 	switch (color_fmt) {
 	case COLOR_FMT_NV21:
 	case COLOR_FMT_NV12:
+		uv_alignment = 4096;
+		y_plane = y_stride * y_sclines;
+		uv_plane = uv_stride * uv_sclines + uv_alignment;
+		/* room for the decoder's extradata, 16K or 8 lines */
+		size = y_plane + uv_plane +
+			(8 * y_stride > 16 * 1024 ? 8 * y_stride : 16 * 1024);
+		size = MSM_MEDIA_ALIGN(size, 4096);
+
+		/* Additional size to cover last row of non-aligned frame */
+		if (width >= 2400 && height >= 2400)
+			size += MSM_MEDIA_ALIGN(width, 512) * 512;
+		break;
 	case COLOR_FMT_P010:
 	case COLOR_FMT_NV12_512:
 	case COLOR_FMT_NV12_128:
