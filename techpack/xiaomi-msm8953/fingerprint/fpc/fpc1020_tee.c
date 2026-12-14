@@ -43,6 +43,7 @@
 #include <linux/regulator/consumer.h>
 #include <soc/qcom/scm.h>
 #include <linux/platform_device.h>
+#include "../force_reboot.h"
 
 #define FPC1020_RESET_LOW_US 1000
 #define FPC1020_RESET_HIGH1_US 100
@@ -432,6 +433,20 @@ exit:
 }
 static DEVICE_ATTR(compatible_all, S_IWUSR, NULL, compatible_all_set);
 
+static ssize_t force_reboot_press_set(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int pressed;
+
+	if (kstrtouint(buf, 0, &pressed))
+		return -EINVAL;
+
+	xiaomi_msm8953_fingerprint_force_reboot_press(pressed != 0);
+	return count;
+}
+static DEVICE_ATTR(force_reboot_press, S_IWUSR, NULL,
+		   force_reboot_press_set);
+
 static struct attribute *attributes[] = {
 	&dev_attr_pinctl_set.attr,
 	&dev_attr_spi_prepare.attr,
@@ -442,6 +457,7 @@ static struct attribute *attributes[] = {
 	&dev_attr_clk_enable.attr,
 #endif
 	&dev_attr_irq.attr,
+	&dev_attr_force_reboot_press.attr,
 	NULL
 };
 

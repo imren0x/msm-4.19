@@ -44,6 +44,7 @@
 #include <linux/mdss_io_util.h>
 #include <linux/proc_fs.h>
 #include "gf_spi.h"
+#include "../force_reboot.h"
 #include <linux/unistd.h>
 #include <linux/delay.h>
 
@@ -406,6 +407,10 @@ static void gf_kernel_key_input(struct gf_dev *gf_dev, struct gf_key *gf_key)
 	}
 	pr_info("%s: received key event[%d], key=%d, value=%d\n",
 			__func__, key_input, gf_key->key, gf_key->value);
+
+	if (gf_key->key == GF_KEY_POWER)
+		xiaomi_msm8953_fingerprint_force_reboot_press(
+			gf_key->value != 0);
 
 	if ((GF_KEY_POWER == gf_key->key || GF_KEY_CAMERA == gf_key->key)
 			&& (gf_key->value == 1)) {

@@ -40,6 +40,7 @@
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #include <linux/mdss_io_util.h>
+#include "../force_reboot.h"
 
 
 #define FPC_TTW_HOLD_TIME 2000
@@ -201,6 +202,20 @@ static ssize_t fingerdown_wait_set(struct device *dev,
 	return count;
 }
 static DEVICE_ATTR(fingerdown_wait, S_IWUSR, NULL, fingerdown_wait_set);
+
+static ssize_t force_reboot_press_set(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int pressed;
+
+	if (kstrtouint(buf, 0, &pressed))
+		return -EINVAL;
+
+	xiaomi_msm8953_fingerprint_force_reboot_press(pressed != 0);
+	return count;
+}
+static DEVICE_ATTR(force_reboot_press, S_IWUSR, NULL,
+		   force_reboot_press_set);
 
 
 /**
@@ -474,6 +489,7 @@ static struct attribute *attributes[] = {
 	&dev_attr_clk_enable.attr,
 	&dev_attr_irq.attr,
 	&dev_attr_fingerdown_wait.attr,
+	&dev_attr_force_reboot_press.attr,
 	NULL
 };
 

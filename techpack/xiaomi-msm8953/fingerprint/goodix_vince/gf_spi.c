@@ -46,6 +46,7 @@
 #include <linux/cpufreq.h>
 #include <linux/mdss_io_util.h>
 #include "gf_spi.h"
+#include "../force_reboot.h"
 
 #if defined(USE_SPI_BUS)
 #include <linux/spi/spi.h>
@@ -351,6 +352,11 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		pr_info("%s: received key event[%d], key=%d, value=%d\n", __func__,
 				key_event, gf_key.key, gf_key.value);
+
+		if (gf_key.key == GF_KEY_POWER ||
+		    gf_key.key == GF_KEY_LONG_PRESS)
+			xiaomi_msm8953_fingerprint_force_reboot_press(
+				gf_key.value != 0);
 
 		if ((GF_KEY_POWER == gf_key.key || GF_KEY_CAPTURE == gf_key.key)
 				&& (gf_key.value == 1)) {
