@@ -104,14 +104,6 @@ config POWER_RESET_MSM
 	help
 	  Power off and restart support for Qualcomm boards.
 
-config MSM_AUTO_BOOT_ON_CHARGER
-	bool "Auto boot when charger is connected while powered off"
-	depends on POWER_RESET_MSM && INPUT_QPNP_POWER_ON
-	help
-	  Enable the Qualcomm PON USB/DC charger triggers before shutdown.
-	  When a charger is connected while the device is off, the PMIC can
-	  start the power-on sequence automatically.
-
 config POWER_RESET_QCOM_PON
 	tristate "Qualcomm power-on driver"
 	depends on ARCH_QCOM

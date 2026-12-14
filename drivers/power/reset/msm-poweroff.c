@@ -600,13 +600,6 @@ static void do_msm_poweroff(void)
 {
 	pr_notice("Powering off the SoC\n");
 
-#ifdef CONFIG_MSM_AUTO_BOOT_ON_CHARGER
-	if (qpnp_pon_trigger_config(PON_USB_CHG, true))
-		pr_err("Failed to enable USB charger PON trigger\n");
-	if (qpnp_pon_trigger_config(PON_DC_CHG, true))
-		pr_err("Failed to enable DC charger PON trigger\n");
-#endif
-
 	set_dload_mode(0);
 	scm_disable_sdi();
 	qpnp_pon_system_pwr_off(PON_POWER_OFF_SHUTDOWN);
